@@ -120,7 +120,7 @@ export default function Landing() {
           <nav className="flex items-center gap-1 text-sm" aria-label="Main">
             <a href="#how" className="hidden rounded-full px-3 py-1.5 text-ink/60 hover:text-ink sm:inline">How it works</a>
             <Link to="/academy" className="hidden rounded-full px-3 py-1.5 text-ink/60 hover:text-ink sm:inline">Academy</Link>
-            <Link to="/app" className="ml-1 rounded-full bg-ink px-4 py-2 font-medium text-white shadow-sm hover:bg-ink-2">Open demo</Link>
+            <Link to="/login" className="ml-1 rounded-full bg-ink px-4 py-2 font-medium text-white shadow-sm hover:bg-ink-2">Sign in</Link>
           </nav>
         </header>
 
@@ -140,7 +140,7 @@ export default function Landing() {
             it’s credited back on your invoice, automatically.
           </motion.p>
           <motion.div variants={fadeUp} initial="hidden" animate="show" custom={3} className="mt-8 flex flex-wrap justify-center gap-3">
-            <Link to="/app" className="rounded-full bg-brand px-6 py-3 font-medium text-white shadow-md shadow-brand/25 transition hover:bg-brand-dark">
+            <Link to="/login" className="rounded-full bg-brand px-6 py-3 font-medium text-white shadow-md shadow-brand/25 transition hover:bg-brand-dark">
               Try the live demo →
             </Link>
             <a href="#how" className="rounded-full bg-white px-6 py-3 font-medium text-ink shadow-sm ring-1 ring-ink/[0.08] transition hover:bg-ink/[0.03]">
@@ -245,7 +245,7 @@ export default function Landing() {
             <h2 className="text-[clamp(1.6rem,3.5vw,2.4rem)] font-semibold leading-tight tracking-tight">See a late review get credited.</h2>
             <p className="mt-2 text-ink/55">Open a PR in the demo, let the clock run out, and watch the credit appear.</p>
           </div>
-          <Link to="/app" className="rounded-full bg-brand px-6 py-3 font-medium text-white shadow-md shadow-brand/25 hover:bg-brand-dark">Open the dashboard →</Link>
+          <Link to="/login" className="rounded-full bg-brand px-6 py-3 font-medium text-white shadow-md shadow-brand/25 hover:bg-brand-dark">Open the dashboard →</Link>
         </div>
       </section>
 

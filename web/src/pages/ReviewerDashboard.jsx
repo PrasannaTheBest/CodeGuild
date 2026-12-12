@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { AppNav, Button, Card, ErrorBanner, Loading, PageHeader, StatCard, StatusPill } from '../components/ui.jsx';
-import { api, money, usePolling, useNow } from '../lib.js';
+import { api, money, timeAgo, turnaroundLabel, usePolling, useNow } from '../lib.js';
+import { useAuth } from '../auth.jsx';
 
 /**
  * The assigned senior adds a junior helper to one of their pending PRs and picks
@@ -66,18 +67,59 @@ function JuniorPicker({ review, seniorId, juniors, minShare, payoutCents, curren
   );
 }
 
+/** First come, first served: open projects any senior can accept. The clock starts on accept. */
+function OpenBoard({ projects, now, cur, feePct, canAccept, busy, onAccept }) {
+  return (
+    <Card
+      title={<span className="flex items-center gap-2">Open projects <span className="rounded-full bg-violet-50 px-2 py-0.5 text-xs font-semibold text-violet-700 ring-1 ring-violet-600/10">{projects.length}</span></span>}
+      action={<span className="hidden text-xs text-ink/50 sm:inline">First come, first served. Your clock starts when you accept.</span>}
+    >
+      {projects.length === 0 ? (
+        <p className="px-5 py-8 text-center text-sm text-ink/55">No open projects right now. New ones from clients appear here.</p>
+      ) : (
+        <ul className="divide-y divide-ink/[0.06]">
+          {projects.map((r) => (
+            <li key={r.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-5">
+              <div className="min-w-0">
+                <div className="font-medium">{r.pr_title || `PR #${r.pr_number}`}</div>
+                <div className="mt-0.5 font-mono text-xs text-ink/50">{r.repo}#{r.pr_number} <span className="font-sans">· posted {timeAgo(r.posted_at, now)}</span></div>
+              </div>
+              <div className="flex items-center gap-5">
+                <div className="text-right">
+                  <div className="text-[11px] uppercase tracking-wide text-ink/45">Submit within</div>
+                  <div className="font-semibold tabular">{turnaroundLabel(Math.round(r.turnaround_ms / 60000))}</div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[11px] uppercase tracking-wide text-ink/45">You earn</div>
+                  <div className="font-semibold tabular">{money(Math.round((r.price_cents * (100 - feePct)) / 100), cur)}</div>
+                </div>
+                {canAccept && (
+                  <Button variant="accent" className="!px-4 !py-1.5 text-xs" disabled={busy} onClick={() => onAccept(r)}>Accept</Button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
 export default function ReviewerDashboard() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const overview = usePolling('/overview', 5000);
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'superadmin';
+  // Only the super admin can switch between reviewers; everyone else sees their own dashboard.
+  const overview = usePolling(isAdmin ? '/overview' : null, 5000);
   const reviewers = overview.data?.reviewers ?? [];
-  const selectedId = id ?? reviewers.find((r) => r.level === 'senior')?.id ?? reviewers[0]?.id;
+  const selectedId = isAdmin ? (id ?? reviewers.find((r) => r.level === 'senior')?.id) : user?.reviewerId;
   const { data, error, offset, reload } = usePolling(selectedId ? `/reviewers/${selectedId}` : null, 2000);
   const now = useNow(offset);
   const cur = overview.data?.client?.currency ?? 'usd';
-  const demoMode = overview.data?.demoMode;
-  const allowJuniors = overview.data?.client?.allow_juniors;
-  const juniors = reviewers.filter((r) => r.level === 'junior');
+  const demoMode = data?.demo_mode;
+  const allowJuniors = data?.allow_juniors;
+  const juniors = data?.juniors ?? [];
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState(null);
 
@@ -85,10 +127,12 @@ export default function ReviewerDashboard() {
     setBusy(true);
     setActionError(null);
     try {
-      await api(path, { method: 'POST', body });
-      await Promise.all([reload(), overview.reload()]);
+      // A super admin acts for the reviewer being viewed; others act as themselves (server-checked).
+      await api(path, { method: 'POST', body: { ...body, ...(isAdmin ? { reviewerId: Number(selectedId) } : {}) } });
+      await reload();
     } catch (e) {
       setActionError(e.message);
+      await reload();
     } finally {
       setBusy(false);
     }
@@ -96,18 +140,66 @@ export default function ReviewerDashboard() {
 
   const me = data?.reviewer;
   const isSenior = me?.level === 'senior';
+  const pending = data?.reviews.filter((r) => r.status === 'pending') ?? [];
+  const done = data?.reviews.filter((r) => r.status !== 'pending') ?? [];
+
+  const row = (r) => {
+    const isJunior = r.junior?.id === me.id;
+    const isLead = r.reviewer?.id === me.id;
+    const payout = isJunior ? r.payout.juniorCents : r.payout.seniorCents;
+    const fullPayout = Math.round((r.price_cents * (100 - data.platform_fee_pct)) / 100);
+    const canAct = demoMode && isSenior && isLead && r.status === 'pending';
+    return (
+      <li key={r.id} className="px-4 py-4 sm:px-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="font-medium">{r.pr_title || `PR #${r.pr_number}`}</div>
+            <div className="mt-0.5 font-mono text-xs text-ink/50">{r.repo}#{r.pr_number}
+              <span className="font-sans"> · {money(r.price_cents, cur)} · submit within {turnaroundLabel(Math.round(r.turnaround_ms / 60000))}</span>
+            </div>
+            <div className="mt-1.5 text-xs text-ink/55">
+              {isJunior ? `Junior helper · ${r.junior.share_pct}% share · lead ${r.reviewer?.name}`
+                : r.junior ? `Lead · with ${r.junior.name} (${r.junior.share_pct}%)` : 'Lead reviewer'}
+            </div>
+          </div>
+          <div className="flex items-center gap-4">
+            <StatusPill review={r} now={now} />
+            <div className="w-20 text-right font-semibold tabular">
+              {r.status === 'pending' ? <span className="text-xs font-normal text-ink/40">pending</span>
+                : r.status === 'cancelled' ? <span className="text-xs font-normal text-ink/40">not billed</span>
+                : money(payout, cur)}
+            </div>
+          </div>
+        </div>
+        {canAct && (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button variant="accent" className="!px-3 !py-1.5 text-xs" disabled={busy}
+              onClick={() => act('/demo/submit-review', { reviewId: r.id })}>Submit review</Button>
+            <Button variant="ghost" className="!px-3 !py-1.5 text-xs" disabled={busy}
+              title="Pause the turnaround clock while you're blocked on the author"
+              onClick={() => act('/demo/toggle-pause', { reviewId: r.id })}>{r.paused ? 'Resume clock' : 'Pause clock'}</Button>
+            {allowJuniors && (
+              <JuniorPicker key={`${r.id}-${r.junior?.id ?? 0}-${r.junior?.share_pct ?? 0}`} review={r} seniorId={me.id} juniors={juniors}
+                minShare={data.min_junior_share_pct ?? 20} payoutCents={fullPayout} currency={cur}
+                onDone={reload} />
+            )}
+          </div>
+        )}
+      </li>
+    );
+  };
 
   return (
     <>
       <AppNav />
       <main className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6">
         <PageHeader
-          eyebrow="Reviewer dashboard"
+          eyebrow={isAdmin ? 'Reviewer dashboard · super admin view' : 'Reviewer dashboard'}
           title={me?.name ?? 'Reviewers'}
           subtitle={me ? `@${me.github_login} · ${me.level} · platform fee ${data.platform_fee_pct}%` : null}
-          actions={reviewers.length > 0 && (
+          actions={isAdmin && reviewers.length > 0 && (
             <label className="flex items-center gap-2 text-sm">
-              <span className="text-ink/55">Signed in as</span>
+              <span className="text-ink/55">Viewing</span>
               <select
                 value={selectedId ?? ''}
                 onChange={(e) => navigate(`/app/reviewers/${e.target.value}`)}
@@ -124,13 +216,18 @@ export default function ReviewerDashboard() {
           <>
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               <StatCard label="Earned" value={money(data.stats.earned_cents, cur)} hint="on-time reviews only" tone="dark" />
-              <StatCard label="In queue" value={data.stats.queue} hint="pending reviews" />
+              <StatCard label="In progress" value={data.stats.queue} hint="accepted, not yet submitted" />
               <StatCard label="On time" value={`${data.stats.on_time}/${data.stats.delivered}`} tone="good" hint="delivered reviews" />
               <StatCard label="Lost to late reviews" value={money(data.stats.lost_to_late_cents, cur)} tone="bad" hint="credited back to the client" />
             </div>
 
+            {isSenior && (
+              <OpenBoard projects={data.open_projects ?? []} now={now} cur={cur} feePct={data.platform_fee_pct}
+                canAccept={demoMode !== undefined} busy={busy} onAccept={(r) => act(`/reviews/${r.id}/accept`, {})} />
+            )}
+
             <Card
-              title={isSenior ? 'Your review queue' : 'Reviews you helped on'}
+              title={isSenior ? 'Your projects' : 'Reviews you helped on'}
               action={<span className="hidden text-xs text-ink/50 sm:inline">
                 {isSenior
                   ? (demoMode ? 'Demo: these buttons send the same events GitHub would' : 'Submit reviews on GitHub; they appear here')
@@ -139,53 +236,12 @@ export default function ReviewerDashboard() {
             >
               {data.reviews.length === 0 ? (
                 <p className="px-5 py-10 text-center text-sm text-ink/55">
-                  {isSenior ? 'No PRs assigned yet. New PRs from clients show up here.' : 'No reviews yet. A senior adds you to a PR when they want help.'}
+                  {isSenior ? 'Nothing accepted yet. Accept an open project above to start its clock.' : 'No reviews yet. A senior adds you to a project when they want help.'}
                 </p>
               ) : (
                 <ul className="divide-y divide-ink/[0.06]">
-                  {data.reviews.map((r) => {
-                    const isJunior = r.junior?.id === me.id;
-                    const isLead = r.reviewer?.id === me.id;
-                    const payout = isJunior ? r.payout.juniorCents : r.payout.seniorCents;
-                    const fullPayout = Math.round((r.price_cents * (100 - data.platform_fee_pct)) / 100);
-                    const canAct = demoMode && isSenior && isLead && r.status === 'pending';
-                    return (
-                      <li key={r.id} className="px-4 py-4 sm:px-5">
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <div className="font-medium">{r.pr_title || `PR #${r.pr_number}`}</div>
-                            <div className="mt-0.5 font-mono text-xs text-ink/50">{r.repo}#{r.pr_number}</div>
-                            <div className="mt-1.5 text-xs text-ink/55">
-                              {isJunior ? `Junior helper · ${r.junior.share_pct}% share · lead ${r.reviewer?.name}`
-                                : r.junior ? `Lead · with ${r.junior.name} (${r.junior.share_pct}%)` : 'Lead reviewer'}
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-4">
-                            <StatusPill review={r} now={now} />
-                            <div className="w-20 text-right font-semibold tabular">
-                              {r.status === 'pending' ? <span className="text-xs font-normal text-ink/40">pending</span>
-                                : r.status === 'cancelled' ? <span className="text-xs font-normal text-ink/40">not billed</span>
-                                : money(payout, cur)}
-                            </div>
-                          </div>
-                        </div>
-                        {canAct && (
-                          <div className="mt-3 flex flex-wrap items-center gap-2">
-                            <Button variant="accent" className="!px-3 !py-1.5 text-xs" disabled={busy}
-                              onClick={() => act('/demo/submit-review', { reviewId: r.id, reviewerId: me.id })}>Submit review</Button>
-                            <Button variant="ghost" className="!px-3 !py-1.5 text-xs" disabled={busy}
-                              title="Pause the turnaround clock while you're blocked on the author"
-                              onClick={() => act('/demo/toggle-pause', { reviewId: r.id, reviewerId: me.id })}>{r.paused ? 'Resume clock' : 'Pause clock'}</Button>
-                            {allowJuniors && (
-                              <JuniorPicker key={`${r.id}-${r.junior?.id ?? 0}-${r.junior?.share_pct ?? 0}`} review={r} seniorId={me.id} juniors={juniors}
-                                minShare={data.min_junior_share_pct ?? 20} payoutCents={fullPayout} currency={cur}
-                                onDone={() => Promise.all([reload(), overview.reload()])} />
-                            )}
-                          </div>
-                        )}
-                      </li>
-                    );
-                  })}
+                  {pending.map(row)}
+                  {done.map(row)}
                 </ul>
               )}
             </Card>

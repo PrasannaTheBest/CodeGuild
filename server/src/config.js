@@ -45,6 +45,11 @@ export function buildConfig(env = process.env) {
     pauseLabel: env.SLA_PAUSE_LABEL || 'sla-paused',
     deadlineCheckSeconds: int(env.DEADLINE_CHECK_SECONDS, 15),
 
+    // Signs login cookies. Optional: derived from GITHUB_WEBHOOK_SECRET when unset.
+    sessionSecret: env.SESSION_SECRET || '',
+    // Password of the seeded demo client/senior/junior logins (shown on the login page in demo mode).
+    demoPassword: env.DEMO_PASSWORD || 'codeguild-demo',
+
     // Public address of the site (for Stripe Checkout return links). Falls back to the request's host.
     publicUrl: (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || '').replace(/\/$/, ''),
 

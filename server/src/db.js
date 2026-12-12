@@ -36,8 +36,10 @@ CREATE TABLE IF NOT EXISTS reviews (
   pr_title         TEXT,
   pr_url           TEXT,
   author           TEXT,
-  opened_at        INTEGER NOT NULL,           -- ms epoch: clock start
-  turnaround_ms    INTEGER NOT NULL,           -- contract snapshot at clock start
+  posted_at        INTEGER,                    -- ms epoch: client posted the project (PR opened)
+  accepted_at      INTEGER,                    -- ms epoch: a senior accepted it (first come, first served)
+  opened_at        INTEGER NOT NULL,           -- ms epoch: clock start (= accepted_at once accepted)
+  turnaround_ms    INTEGER NOT NULL,           -- deadline the client set for this project
   paused_ms        INTEGER NOT NULL DEFAULT 0, -- total completed pause time
   paused_since     INTEGER,                    -- set while paused
   reviewer_id      INTEGER REFERENCES reviewers(id),
@@ -46,7 +48,7 @@ CREATE TABLE IF NOT EXISTS reviews (
   submitted_at     INTEGER,
   review_state     TEXT,
   status           TEXT NOT NULL DEFAULT 'pending'
-                   CHECK (status IN ('pending', 'on_time', 'late', 'cancelled')),
+                   CHECK (status IN ('open', 'pending', 'on_time', 'late', 'cancelled')),
   late_by_ms       INTEGER,
   price_cents      INTEGER NOT NULL,
   meter_status     TEXT NOT NULL DEFAULT 'none'
@@ -150,6 +152,18 @@ CREATE TABLE IF NOT EXISTS mentor_earnings (
   created_at      INTEGER NOT NULL
 );
 
+-- ---------- Accounts: super admin, client, senior and junior logins ----------
+CREATE TABLE IF NOT EXISTS users (
+  id            INTEGER PRIMARY KEY,
+  role          TEXT    NOT NULL CHECK (role IN ('superadmin', 'client', 'senior', 'junior')),
+  name          TEXT    NOT NULL,
+  email         TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+  password_hash TEXT    NOT NULL,
+  client_id     INTEGER REFERENCES clients(id),
+  reviewer_id   INTEGER REFERENCES reviewers(id),
+  created_at    INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS processed_events (
   source       TEXT NOT NULL,
   event_id     TEXT NOT NULL,
@@ -164,7 +178,15 @@ export function openDb(file = ':memory:') {
   db.exec('PRAGMA foreign_keys = ON;');
   if (file !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
   db.exec(SCHEMA);
+  migrate(db);
   return db;
+}
+
+/** Bring a database created by an older version up to date (new columns only). */
+function migrate(db) {
+  const cols = new Set(db.prepare('PRAGMA table_info(reviews)').all().map((c) => c.name));
+  if (!cols.has('posted_at')) db.exec('ALTER TABLE reviews ADD COLUMN posted_at INTEGER');
+  if (!cols.has('accepted_at')) db.exec('ALTER TABLE reviews ADD COLUMN accepted_at INTEGER');
 }
 
 /** Run fn inside an IMMEDIATE transaction; rolls back on throw. */

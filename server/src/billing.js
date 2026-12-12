@@ -15,6 +15,11 @@ function invoiceSubscriptionId(invoice) {
  * Billing: reports each delivered review to a Stripe Billing Meter, and issues a
  * Credit Note for late reviews when the subscription invoice is finalized.
  *
+ * Clients set a price per project, so the meter counts money, not PRs: each
+ * review sends value = its price in cents, and the subscription's metered Price
+ * charges $0.01 per unit. A $40 review and a $75 review land on the same invoice
+ * line as 4000 + 7500 units = $115.
+ *
  * Meter events go through an outbox (reviews.meter_status): a review is marked
  * 'pending' in the same transaction that classifies it, then sent. Failed sends
  * are retried by flushMeterEvents(). Each event carries a stable identifier, so
@@ -40,7 +45,7 @@ export function createBilling({ db, stripe, now = Date.now, config, log = consol
       event_name: meterEventName,
       identifier: row.meter_identifier,
       timestamp,
-      payload: { stripe_customer_id: row.stripe_customer_id, value: '1' },
+      payload: { stripe_customer_id: row.stripe_customer_id, value: String(row.price_cents) },
     });
     db.prepare(`UPDATE reviews SET meter_status = 'sent', metered_at = ?, meter_error = NULL WHERE id = ?`)
       .run(timestamp * 1000, row.id);
@@ -53,7 +58,7 @@ export function createBilling({ db, stripe, now = Date.now, config, log = consol
     if (flushing) return flushing;
     flushing = (async () => {
       const rows = db.prepare(`
-        SELECT r.id, r.client_id, r.meter_identifier, c.stripe_customer_id
+        SELECT r.id, r.client_id, r.meter_identifier, r.price_cents, c.stripe_customer_id
         FROM reviews r JOIN clients c ON c.id = r.client_id
         WHERE r.meter_status IN ('pending', 'failed') AND r.status IN ('on_time', 'late')
         ORDER BY r.id`).all();
@@ -131,27 +136,31 @@ export function createBilling({ db, stripe, now = Date.now, config, log = consol
     const usageLines = lines.filter((l) => linePriceId(l) === priceId && (l.quantity ?? 0) > 0);
     if (usageLines.length === 0) return { skipped: 'no_review_usage_on_invoice' };
 
-    // Usage periods covered by this invoice, and how many reviews were billed in total.
-    const billedQty = usageLines.reduce((n, l) => n + (l.quantity ?? 0), 0);
+    // Usage periods covered by this invoice, and what was billed for reviews.
     const billedAmount = usageLines.reduce((n, l) => n + (l.amount ?? 0), 0);
-    const unitAmount = Math.round(billedAmount / billedQty) || client.price_per_pr_cents;
     const start = Math.min(...usageLines.map((l) => l.period.start)) * 1000;
     const end = Math.max(...usageLines.map((l) => l.period.end)) * 1000;
 
     // Never credit more than the invoice can absorb.
-    const maxByAmount = Math.floor(Math.max(0, invoice.total ?? billedAmount) / unitAmount);
-    const limit = Math.min(billedQty, maxByAmount);
-    if (limit <= 0) return { skipped: 'nothing_to_credit' };
+    const cap = Math.min(billedAmount, Math.max(0, invoice.total ?? billedAmount));
+    if (cap <= 0) return { skipped: 'nothing_to_credit' };
 
-    const late = db.prepare(`
+    // Each late review is credited at the price the client set for it.
+    const candidates = db.prepare(`
       SELECT * FROM reviews
       WHERE client_id = ? AND status = 'late' AND meter_status = 'sent' AND credit_note_id IS NULL
         AND metered_at >= ? AND metered_at < ?
-      ORDER BY metered_at, id
-      LIMIT ?`).all(client.id, start, end, limit);
-    if (late.length === 0) return { skipped: 'no_late_reviews' };
+      ORDER BY metered_at, id`).all(client.id, start, end);
+    const late = [];
+    let running = 0;
+    for (const r of candidates) {
+      if (running + r.price_cents > cap) continue;
+      late.push(r);
+      running += r.price_cents;
+    }
+    if (late.length === 0) return { skipped: candidates.length ? 'nothing_to_credit' : 'no_late_reviews' };
 
-    const total = late.length * unitAmount;
+    const total = running;
     const buildParams = (status) => {
       const params = baseParams();
       // On an open invoice the credit simply lowers the amount due. On a paid one
@@ -170,7 +179,7 @@ export function createBilling({ db, stripe, now = Date.now, config, log = consol
         type: 'custom_line_item',
         description: `Late review: ${r.repo}#${r.pr_number} (${formatDuration(r.late_by_ms)} over)`.slice(0, 250),
         quantity: 1,
-        unit_amount: unitAmount,
+        unit_amount: r.price_cents,
       })),
       metadata: {
         source: 'sla_auto_credit',

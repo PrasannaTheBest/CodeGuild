@@ -10,7 +10,7 @@ Built on **Stripe Subscriptions, Billing Meters and Credit Notes**.
 ![Node 22](https://img.shields.io/badge/node-22.13%2B-339933?logo=node.js&logoColor=white)
 ![Stripe](https://img.shields.io/badge/Stripe-Billing-635BFF?logo=stripe&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
-![Tests](https://img.shields.io/badge/tests-31%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-40%20passing-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 <img src="docs/screenshots/landing.png" alt="CodeGuild landing page" width="900" />
@@ -56,6 +56,10 @@ Costs are unpredictable, PRs wait for days, and late work is billed the same as 
 - **Fair turnaround clock:** the `sla-paused` label pauses it while blocked on the author; draft PRs wait; closed PRs are never billed.
 - **Automatic credits:** late reviews are billed, then credited on the same invoice period, capped so a credit never exceeds what was billed.
 - **Reliable billing:** a meter-event outbox with retries, Stripe idempotency keys, de-duplication of webhook deliveries.
+- **Sign-in with four entry points:** register as **super admin** (sees the combined client + senior + junior dashboards), or sign in as **client**, **senior dev** or **junior dev**. Passwords are hashed with scrypt; sessions are signed HttpOnly cookies. Every API route checks the role on the server.
+- **Clients set the terms per project:** each project has its own price and its own submission deadline (minutes, hours or days).
+- **First come, first served:** posted projects wait on an open board. The first senior to click **Accept** gets the project, and the deadline clock starts only then.
+- **Billing at the client's price:** each review reports its price in cents to the Stripe Billing Meter (metered Price: $0.01 per unit), and a late review is credited at exactly the price it was billed.
 - **Client dashboard:** read-only view of each PR's live countdown, billing and credits. The client opens and closes PRs but can't submit or staff reviews.
 - **Reviewer dashboard:** the assigned senior submits the review, pauses the clock when blocked on the author, and sees earnings (late reviews earn nothing).
 - **Learn & earn add-on:** the assigned senior adds a certified junior helper and chooses their share (minimum 20%, maximum 50%); clients can't.

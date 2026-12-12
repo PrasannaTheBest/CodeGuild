@@ -1,4 +1,5 @@
-import { Link, NavLink } from 'react-router-dom';
+import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { ROLE_LABEL, useAuth } from '../auth.jsx';
 import { motion } from 'framer-motion';
 import { duration } from '../lib.js';
 
@@ -16,18 +17,39 @@ export function Logo({ dark = false }) {
 }
 
 export function AppNav() {
+  const { user, signOut } = useAuth();
+  const navigate = useNavigate();
   const link = ({ isActive }) =>
     `whitespace-nowrap rounded-full px-2 py-1.5 text-[13px] font-medium transition sm:px-4 ${isActive ? 'bg-white text-ink shadow-sm ring-1 ring-ink/[0.06]' : 'text-ink/55 hover:text-ink'}`;
+  const role = user?.role;
+  const reviewerHome = user?.reviewerId ? `/app/reviewers/${user.reviewerId}` : '/app/reviewers';
   return (
     <header className="sticky top-0 z-20 border-b border-ink/[0.06] bg-white/80 backdrop-blur-md">
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
         <Logo />
-        <nav className="flex items-center gap-0.5 rounded-full bg-ink/[0.05] p-1" aria-label="Main">
-          <NavLink to="/app" end className={link}>Client</NavLink>
-          <NavLink to="/app/reviewers" className={link}>Reviewers</NavLink>
-          <NavLink to="/academy" className={link}>Academy</NavLink>
-          <NavLink to="/roadmap" className={link}>Add-ons</NavLink>
-        </nav>
+        <div className="flex items-center gap-2">
+          <nav className="flex items-center gap-0.5 rounded-full bg-ink/[0.05] p-1" aria-label="Main">
+            {(role === 'superadmin' || role === 'client') && <NavLink to="/app" end className={link}>Client</NavLink>}
+            {role === 'superadmin' && <NavLink to="/app/reviewers" className={link}>Reviewers</NavLink>}
+            {(role === 'senior' || role === 'junior') && <NavLink to={reviewerHome} className={link}>My dashboard</NavLink>}
+            <NavLink to="/academy" className={link}>Academy</NavLink>
+            <NavLink to="/roadmap" className={link}>Add-ons</NavLink>
+          </nav>
+          {user ? (
+            <div className="flex items-center gap-2">
+              <span className="hidden text-right text-xs leading-tight md:block">
+                <span className="block font-medium">{user.name}</span>
+                <span className="text-ink/45">{ROLE_LABEL[user.role]}</span>
+              </span>
+              <button type="button" onClick={async () => { await signOut(); navigate('/login'); }}
+                className="rounded-full px-3 py-1.5 text-[13px] font-medium text-ink/60 ring-1 ring-ink/10 hover:bg-ink/[0.04] hover:text-ink">
+                Sign out
+              </button>
+            </div>
+          ) : (
+            <Link to="/login" className="rounded-full bg-ink px-3.5 py-1.5 text-[13px] font-medium text-white">Sign in</Link>
+          )}
+        </div>
       </div>
     </header>
   );
@@ -79,6 +101,9 @@ export function StatusPill({ review, now }) {
   }
   if (review.status === 'late') {
     return <span className={`${base} bg-red-50 text-coral-dark ring-1 ring-red-600/10`}><Dot className="bg-coral" />Late by {duration(review.late_by_ms)}</span>;
+  }
+  if (review.status === 'open') {
+    return <span className={`${base} bg-violet-50 text-violet-700 ring-1 ring-violet-600/10`}><Dot className="animate-pulse bg-violet-500" />Waiting for a reviewer</span>;
   }
   if (review.status === 'cancelled') {
     return <span className={`${base} bg-ink/[0.04] text-ink/50 ring-1 ring-ink/[0.06]`}>Closed · not billed</span>;
