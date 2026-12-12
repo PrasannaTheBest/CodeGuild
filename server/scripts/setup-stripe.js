@@ -4,7 +4,8 @@
  *
  * Creates, or reuses if they already exist:
  *   1. Billing Meter   "pr_reviewed" (sum of value)
- *   2. Product + metered monthly Price linked to the meter (lookup key: codeguild_pr_review)
+ *   2. Product + metered monthly Price linked to the meter: $0.01 per unit (lookup key: codeguild_review_cents).
+ *      Clients set a price per project, so each review reports its price in cents as the meter value.
  *   3. Test Clock      (optional, default on) so you can jump to the end of the billing month
  *   4. Customer        for the demo client, with the test card pm_card_visa as default
  *   5. Subscription    to the metered price
@@ -40,7 +41,7 @@ const WEBHOOK_EVENTS = [
   // Academy enrolment payments (Stripe Checkout)
   'checkout.session.completed', 'checkout.session.async_payment_succeeded',
 ];
-const LOOKUP_KEY = 'codeguild_pr_review';
+const LOOKUP_KEY = 'codeguild_review_cents';
 
 function fail(message) {
   console.error(`\n✖ ${message}\n`);
@@ -74,7 +75,7 @@ async function findOrCreateMeter() {
     }
   }
   const meter = await stripe.billing.meters.create({
-    display_name: 'Pull requests reviewed',
+    display_name: 'Code review (USD cents)',
     event_name: config.stripe.meterEventName,
     default_aggregation: { formula: 'sum' },
     customer_mapping: { type: 'by_id', event_payload_key: 'stripe_customer_id' },
@@ -87,9 +88,8 @@ async function findOrCreateMeter() {
 async function findOrCreatePrice(meter) {
   const existing = await stripe.prices.list({ lookup_keys: [LOOKUP_KEY], active: true, limit: 1 });
   const found = existing.data[0];
-  if (found && found.recurring?.meter === meter.id && found.unit_amount === config.seed.pricePerPrCents
-      && found.currency === config.seed.currency) {
-    step(`Metered Price exists: ${found.id} (${found.unit_amount / 100} ${found.currency.toUpperCase()} per PR)`);
+  if (found && found.recurring?.meter === meter.id && found.unit_amount === 1 && found.currency === config.seed.currency) {
+    step(`Metered Price exists: ${found.id} (0.01 ${found.currency.toUpperCase()} per unit; 1 unit = 1 cent of review price)`);
     return found;
   }
   const product = await stripe.products.create({
@@ -100,13 +100,13 @@ async function findOrCreatePrice(meter) {
   const price = await stripe.prices.create({
     product: product.id,
     currency: config.seed.currency,
-    unit_amount: config.seed.pricePerPrCents,
+    unit_amount: 1, // 1 cent per unit: each review sends its own price in cents
     recurring: { interval: 'month', usage_type: 'metered', meter: meter.id },
     lookup_key: LOOKUP_KEY,
     transfer_lookup_key: true,
-    nickname: 'Per PR reviewed',
+    nickname: "Per review, at the client's price (USD cents)",
   });
-  step(`Created Product ${product.id} and metered Price ${price.id} (${price.unit_amount / 100} ${price.currency.toUpperCase()} per PR)`);
+  step(`Created Product ${product.id} and metered Price ${price.id} (0.01 ${price.currency.toUpperCase()} per unit)`);
   return price;
 }
 

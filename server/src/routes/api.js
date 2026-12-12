@@ -3,6 +3,7 @@ import { timing } from '../sla.js';
 import { resetHistory } from '../db.js';
 import { payoutSplit, ReviewError } from '../reviews.js';
 import { handleGithubEvent } from '../github.js';
+import { actingClientId, actingReviewerId, requireUser } from '../auth.js';
 import { advanceTestClock, testClockAllowed } from '../testClock.js';
 
 function reviewView(r, now, platformFeePct) {
@@ -15,6 +16,8 @@ function reviewView(r, now, platformFeePct) {
     author: r.author,
     status: r.status,
     opened_at: r.opened_at,
+    posted_at: r.posted_at ?? r.opened_at,
+    accepted_at: r.accepted_at,
     submitted_at: r.submitted_at,
     turnaround_ms: r.turnaround_ms,
     late_by_ms: r.late_by_ms,
@@ -43,14 +46,16 @@ export function createApiRouter({ db, reviews, billing, config, stripe, now = Da
 
   router.get('/health', (_req, res) => res.json({ ok: true }));
 
-  router.get('/clients', (_req, res) => {
+  router.get('/clients', (req, res) => {
+    requireUser(req, ['superadmin']);
     res.json(db.prepare('SELECT id, name, price_per_pr_cents, currency, turnaround_minutes, allow_juniors FROM clients').all());
   });
 
   /** Everything the client dashboard needs, in one call. */
   router.get('/overview', (req, res) => {
-    const client = req.query.clientId
-      ? db.prepare('SELECT * FROM clients WHERE id = ?').get(Number(req.query.clientId))
+    const clientId = actingClientId(req, req.query.clientId);
+    const client = clientId
+      ? db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId)
       : db.prepare('SELECT * FROM clients ORDER BY id LIMIT 1').get();
     if (!client) return res.status(404).json({ error: 'No client configured' });
 
@@ -82,6 +87,7 @@ export function createApiRouter({ db, reviews, billing, config, stripe, now = Da
       },
       stats: {
         total: list.length,
+        open: list.filter((r) => r.status === 'open').length,
         pending: list.filter((r) => r.status === 'pending').length,
         overdue: list.filter((r) => r.overdue).length,
         delivered: delivered.length,
@@ -103,7 +109,8 @@ export function createApiRouter({ db, reviews, billing, config, stripe, now = Da
 
   /** Reviewer earnings and queue. */
   router.get('/reviewers/:id', (req, res) => {
-    const reviewer = db.prepare('SELECT id, name, github_login, level FROM reviewers WHERE id = ?').get(Number(req.params.id));
+    const reviewerId = actingReviewerId(req, req.params.id);
+    const reviewer = db.prepare('SELECT id, name, github_login, level FROM reviewers WHERE id = ?').get(reviewerId);
     if (!reviewer) return res.status(404).json({ error: 'Reviewer not found' });
     const t = now();
     const rows = db
@@ -130,15 +137,29 @@ export function createApiRouter({ db, reviews, billing, config, stripe, now = Da
           .reduce((n, r) => n + Math.round((r.price_cents * (100 - config.platformFeePct)) / 100), 0),
       },
       reviews: list,
+      // Open board: projects no one has accepted yet (first come, first served).
+      open_projects: reviewer.level === 'senior'
+        ? db.prepare(`${REVIEW_SELECT} WHERE r.status = 'open' ORDER BY r.posted_at ASC, r.id ASC`).all()
+          .map((r) => reviewView(r, t, config.platformFeePct))
+        : [],
+      juniors: db.prepare("SELECT id, name, github_login FROM reviewers WHERE active = 1 AND level = 'junior' ORDER BY id").all(),
+      allow_juniors: !!db.prepare('SELECT allow_juniors FROM clients ORDER BY id LIMIT 1').get()?.allow_juniors,
+      demo_mode: config.demoMode,
     });
   });
 
-  // Called from the senior's reviewer dashboard. Without login (see README), the
-  // senior is identified by seniorId; the service checks it is the assigned senior.
+  /** A senior accepts an open project. First come, first served; the clock starts now. */
+  router.post('/reviews/:id/accept', express.json(), (req, res) => {
+    const reviewerId = actingReviewerId(req, req.body?.reviewerId);
+    const review = reviews.accept({ reviewId: Number(req.params.id), reviewerId });
+    res.json({ ok: true, review });
+  });
+
+  // The assigned senior adds a junior helper (checked by the service).
   router.post('/reviews/:id/junior', express.json(), (req, res) => {
     const review = reviews.assignJunior({
       reviewId: Number(req.params.id),
-      seniorId: Number(req.body?.seniorId),
+      seniorId: actingReviewerId(req, req.body?.seniorId),
       juniorId: Number(req.body?.juniorId),
       sharePct: req.body?.sharePct ?? config.minJuniorSharePct,
     });
@@ -146,7 +167,8 @@ export function createApiRouter({ db, reviews, billing, config, stripe, now = Da
   });
 
   /** Retry any meter events that failed to send. */
-  router.post('/billing/flush', asyncRoute(async (_req, res) => {
+  router.post('/billing/flush', asyncRoute(async (req, res) => {
+    requireUser(req, ['superadmin']);
     res.json(await billing.flushMeterEvents());
   }));
 
@@ -155,23 +177,38 @@ export function createApiRouter({ db, reviews, billing, config, stripe, now = Da
     const demo = express.Router();
     demo.use(express.json());
 
+    /** The client's own projects only (a super admin may act for any client). */
+    const clientReview = (req) => {
+      const clientId = actingClientId(req, req.body?.clientId);
+      const review = reviews.get(Number(req.body?.reviewId));
+      if (!review || (clientId && review.client_id !== clientId)) throw new ReviewError('Project not found', 404);
+      return review;
+    };
+
+    /**
+     * The client posts a project with its own price and submission deadline. In the
+     * demo it becomes a simulated PR on the client's repo; real PRs come from GitHub.
+     */
     demo.post('/open-pr', (req, res) => {
-      const client = db.prepare('SELECT * FROM clients ORDER BY id LIMIT 1').get();
-      const repo = req.body?.repo || db.prepare('SELECT full_name FROM repos WHERE client_id = ? LIMIT 1').get(client.id)?.full_name;
+      const clientId = actingClientId(req, req.body?.clientId);
+      const client = clientId
+        ? db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId)
+        : db.prepare('SELECT * FROM clients ORDER BY id LIMIT 1').get();
+      const repo = db.prepare('SELECT full_name FROM repos WHERE client_id = ? LIMIT 1').get(client.id)?.full_name;
+      if (!repo) throw new ReviewError('This client has no repository connected');
       const { n } = db.prepare('SELECT COALESCE(MAX(pr_number), 100) + 1 AS n FROM reviews WHERE repo = ?').get(repo);
       const titles = ['Fix race condition in checkout', 'Add rate limiting to auth API', 'Refactor invoice service',
         'Upgrade React to v19', 'Cache user sessions in Redis', 'Handle webhook retries idempotently'];
-      const result = handleGithubEvent('pull_request', {
-        action: 'opened',
-        repository: { full_name: repo },
-        pull_request: {
-          number: n,
-          title: req.body?.title || titles[n % titles.length],
-          html_url: `https://github.com/${repo}/pull/${n}`,
-          user: { login: 'acme-dev' },
-          draft: false,
-        },
-      }, { reviews, config, now });
+      const title = String(req.body?.title ?? '').trim().slice(0, 140) || titles[n % titles.length];
+      const result = reviews.open({
+        repo,
+        prNumber: n,
+        title,
+        url: `https://github.com/${repo}/pull/${n}`,
+        author: 'acme-dev',
+        priceCents: req.body?.priceCents,
+        turnaroundMinutes: req.body?.turnaroundMinutes,
+      });
       res.json(result);
     });
 
@@ -180,10 +217,11 @@ export function createApiRouter({ db, reviews, billing, config, stripe, now = Da
      * reviewer dashboard, never from the client's. The demo identifies the reviewer
      * by reviewerId; real reviews arrive from GitHub and don't go through here.
      */
-    const reviewForAssignedSenior = (body) => {
+    const reviewForAssignedSenior = (req) => {
+      const body = req.body;
       const review = reviews.get(Number(body?.reviewId));
       if (!review) throw new ReviewError('Review not found', 404);
-      const reviewer = db.prepare('SELECT * FROM reviewers WHERE id = ? AND active = 1').get(Number(body?.reviewerId));
+      const reviewer = db.prepare('SELECT * FROM reviewers WHERE id = ? AND active = 1').get(actingReviewerId(req, body?.reviewerId));
       if (!reviewer || reviewer.level !== 'senior' || reviewer.id !== review.reviewer_id) {
         throw new ReviewError('Only the senior reviewer assigned to this PR can do this, from their reviewer dashboard', 403);
       }
@@ -191,7 +229,7 @@ export function createApiRouter({ db, reviews, billing, config, stripe, now = Da
     };
 
     demo.post('/submit-review', asyncRoute(async (req, res) => {
-      const { review, reviewer } = reviewForAssignedSenior(req.body);
+      const { review, reviewer } = reviewForAssignedSenior(req);
       const login = reviewer.github_login;
       const result = handleGithubEvent('pull_request_review', {
         action: 'submitted',
@@ -204,7 +242,7 @@ export function createApiRouter({ db, reviews, billing, config, stripe, now = Da
     }));
 
     demo.post('/toggle-pause', (req, res) => {
-      const { review } = reviewForAssignedSenior(req.body);
+      const { review } = reviewForAssignedSenior(req);
       const result = handleGithubEvent('pull_request', {
         action: review.paused_since ? 'unlabeled' : 'labeled',
         label: { name: config.pauseLabel },
@@ -215,8 +253,7 @@ export function createApiRouter({ db, reviews, billing, config, stripe, now = Da
     });
 
     demo.post('/close-pr', (req, res) => {
-      const review = reviews.get(Number(req.body?.reviewId));
-      if (!review) throw new ReviewError('Review not found', 404);
+      const review = clientReview(req);
       res.json(handleGithubEvent('pull_request', {
         action: 'closed',
         repository: { full_name: review.repo },
@@ -225,7 +262,8 @@ export function createApiRouter({ db, reviews, billing, config, stripe, now = Da
     });
 
     // Jump the Stripe test clock to the end of the billing month (test mode only).
-    demo.post('/advance-clock', asyncRoute(async (_req, res) => {
+    demo.post('/advance-clock', asyncRoute(async (req, res) => {
+      requireUser(req, ['superadmin', 'client']);
       const client = db.prepare('SELECT * FROM clients ORDER BY id LIMIT 1').get();
       if (!testClockAllowed(config) || !client?.stripe_subscription_id) {
         throw new ReviewError('Test clock is not configured. Run `npm run stripe:setup` with a test key.', 400);
@@ -240,7 +278,8 @@ export function createApiRouter({ db, reviews, billing, config, stripe, now = Da
     }));
 
     // Clear demo history (reviews, invoices, credit notes). Stripe objects are untouched.
-    demo.post('/reset', (_req, res) => {
+    demo.post('/reset', (req, res) => {
+      requireUser(req, ['superadmin', 'client']);
       resetHistory(db);
       res.json({ ok: true });
     });

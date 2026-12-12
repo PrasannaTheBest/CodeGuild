@@ -9,6 +9,7 @@ async function deliver(s, lateFlags) {
   for (const late of lateFlags) {
     n++;
     await s.github('pull_request', prOpened(n));
+    await s.accept(n);
     s.now.advance(late ? 90 * MIN : 30 * MIN);
     await s.github('pull_request_review', reviewSubmitted(n, 'priya-dev'));
   }

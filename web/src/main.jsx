@@ -11,16 +11,20 @@ import Academy from './pages/Academy.jsx';
 import AcademyStudent from './pages/AcademyStudent.jsx';
 import AcademyMentor from './pages/AcademyMentor.jsx';
 import NotFound from './pages/NotFound.jsx';
+import Login from './pages/Login.jsx';
+import { AuthProvider, RequireRole } from './auth.jsx';
 
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <MotionConfig reducedMotion="user">
       <BrowserRouter>
+        <AuthProvider>
         <Routes>
           <Route path="/" element={<Landing />} />
-          <Route path="/app" element={<ClientDashboard />} />
-          <Route path="/app/reviewers" element={<ReviewerDashboard />} />
-          <Route path="/app/reviewers/:id" element={<ReviewerDashboard />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/app" element={<RequireRole roles={['superadmin', 'client']}><ClientDashboard /></RequireRole>} />
+          <Route path="/app/reviewers" element={<RequireRole roles={['superadmin', 'senior', 'junior']}><ReviewerDashboard /></RequireRole>} />
+          <Route path="/app/reviewers/:id" element={<RequireRole roles={['superadmin', 'senior', 'junior']}><ReviewerDashboard /></RequireRole>} />
           <Route path="/academy" element={<Academy />} />
           <Route path="/academy/students" element={<AcademyStudent />} />
           <Route path="/academy/students/:id" element={<AcademyStudent />} />
@@ -29,6 +33,7 @@ createRoot(document.getElementById('root')).render(
           <Route path="/roadmap" element={<Roadmap />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
+        </AuthProvider>
       </BrowserRouter>
     </MotionConfig>
   </React.StrictMode>,

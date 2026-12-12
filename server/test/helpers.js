@@ -148,17 +148,41 @@ export function setup({ turnaroundMinutes = 60, stripeOpts, env = {}, fetchImpl 
     return { status: res.status, body: await res.json() };
   }
 
-  async function api(path, { method = 'GET', body } = {}) {
+  // Sessions per identity. Default: a registered super admin (sees everything).
+  // as: 'superadmin' | 'client' | 'priya' | 'arjun' | 'rahul' | 'anon'
+  const cookies = {};
+  const DEMO_EMAILS = { client: 'client@codeguild.dev', priya: 'priya@codeguild.dev', arjun: 'arjun@codeguild.dev', rahul: 'rahul@codeguild.dev' };
+  async function signIn(as) {
+    if (as === 'anon') return '';
+    if (cookies[as]) return cookies[as];
+    const res = as === 'superadmin'
+      ? await fetch(`${base}/api/auth/register`, { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Admin', email: 'admin@test.dev', password: 'admin-password' }) })
+      : await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: DEMO_EMAILS[as], password: config.demoPassword }) });
+    if (!res.ok) throw new Error(`sign-in as ${as} failed: ${res.status} ${await res.text()}`);
+    cookies[as] = res.headers.get('set-cookie').split(';')[0];
+    return cookies[as];
+  }
+
+  async function api(path, { method = 'GET', body, as = 'superadmin' } = {}) {
+    const cookie = await signIn(as);
     const res = await fetch(`${base}/api${path}`, {
       method,
-      headers: body ? { 'content-type': 'application/json' } : {},
+      headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(cookie ? { cookie } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
     return { status: res.status, body: await res.json() };
   }
 
+  /** A senior accepts an open PR (first come, first served); the clock starts at s.now(). */
+  async function accept(prNumber, reviewerId = 1, repo = 'acme/api') {
+    const review = db.prepare('SELECT id FROM reviews WHERE repo = ? AND pr_number = ?').get(repo, prNumber);
+    return api(`/reviews/${review.id}/accept`, { method: 'POST', body: { reviewerId } });
+  }
+
   const close = () => new Promise((r) => server.close(r));
-  return { db, now, stripe, config, billing, reviews, academy, github, stripeEvent, api, close };
+  return { db, now, stripe, config, billing, reviews, academy, github, stripeEvent, api, accept, signIn, close, base };
 }
 
 // ---- GitHub payload builders ----

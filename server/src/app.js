@@ -7,6 +7,7 @@ import { createReviewService, ReviewError } from './reviews.js';
 import { createBilling } from './billing.js';
 import { handleGithubEvent, verifyGithubSignature } from './github.js';
 import { createApiRouter } from './routes/api.js';
+import { AuthError, createAuth } from './auth.js';
 import { createAcademy } from './academy.js';
 import { createAcademyRouter } from './routes/academy.js';
 
@@ -27,6 +28,8 @@ export function createApp({ db, stripe, config, now = Date.now, log = console, s
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1); // behind Render/Railway/Fly load balancers
+  const auth = createAuth({ db, config, now });
+  auth.seedDemoUsers(config.demoPassword);
 
   // ---- GitHub webhooks (raw body needed for signature verification) ----
   app.post('/webhooks/github', express.raw({ type: '*/*', limit: '5mb' }), async (req, res) => {
@@ -77,6 +80,9 @@ export function createApp({ db, stripe, config, now = Date.now, log = console, s
 
   // ---- JSON API ----
   app.use('/api/academy', createAcademyRouter({ academy, config }));
+  // Accounts: super admin registration and client/senior/junior sign-in.
+  app.use('/api', auth.attach);
+  app.use('/api/auth', auth.router);
   app.use('/api', createApiRouter({ db, reviews, billing, config, stripe, now }));
 
   // ---- Frontend (built by Vite) ----
@@ -89,11 +95,11 @@ export function createApp({ db, stripe, config, now = Date.now, log = console, s
   // ---- Errors ----
   // eslint-disable-next-line no-unused-vars
   app.use((err, _req, res, _next) => {
-    if (err instanceof ReviewError) return res.status(err.status).json({ error: err.message });
+    if (err instanceof ReviewError || err instanceof AuthError) return res.status(err.status).json({ error: err.message });
     if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON' });
     log.error?.('[api] unexpected error', err);
     res.status(500).json({ error: 'Internal error' });
   });
 
-  return { app, reviews, billing, academy };
+  return { app, reviews, billing, academy, auth };
 }

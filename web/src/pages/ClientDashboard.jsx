@@ -4,6 +4,57 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { AppNav, Button, Card, ErrorBanner, Loading, PageHeader, StatCard, StatusPill } from '../components/ui.jsx';
 import { api, money, timeAgo, turnaroundLabel, usePolling, useNow } from '../lib.js';
 
+const fieldCls = 'w-full rounded-xl border border-ink/10 bg-white px-3 py-2 text-sm shadow-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/15';
+
+/** The client posts a project with its own price and submission deadline. */
+function ProjectForm({ client, busy, onPost, onCancel }) {
+  const [title, setTitle] = useState('');
+  const [price, setPrice] = useState(String(client.price_per_pr_cents / 100));
+  const [amount, setAmount] = useState(String(client.turnaround_minutes % 60 === 0 && client.turnaround_minutes >= 60 ? client.turnaround_minutes / 60 : client.turnaround_minutes));
+  const [unit, setUnit] = useState(client.turnaround_minutes % 60 === 0 && client.turnaround_minutes >= 60 ? 'hours' : 'minutes');
+  const minutes = Number(amount) * (unit === 'hours' ? 60 : unit === 'days' ? 1440 : 1);
+  const submit = (e) => {
+    e.preventDefault();
+    onPost({ title: title.trim(), priceCents: Math.round(Number(price) * 100), turnaroundMinutes: minutes });
+  };
+  return (
+    <form onSubmit={submit} className="rounded-2xl border border-ink/[0.07] bg-white p-4 shadow-sm shadow-ink/[0.03] sm:p-5">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-sm font-semibold">Post a project</h2>
+        <span className="text-xs text-ink/45">Seniors pick it first come, first served. The deadline starts when one accepts.</span>
+      </div>
+      <div className="mt-4 grid gap-3 md:grid-cols-[2fr_1fr_1.3fr_auto] md:items-end">
+        <label className="block text-xs font-medium text-ink/60">
+          What should be reviewed?
+          <input className={`${fieldCls} mt-1`} placeholder="e.g. Add rate limiting to auth API" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={140} />
+        </label>
+        <label className="block text-xs font-medium text-ink/60">
+          Your price ({client.currency.toUpperCase()})
+          <div className="relative mt-1">
+            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-ink/40">$</span>
+            <input className={`${fieldCls} pl-6 tabular`} type="number" min="1" max="10000" step="0.01" required value={price} onChange={(e) => setPrice(e.target.value)} aria-label="Price" />
+          </div>
+        </label>
+        <label className="block text-xs font-medium text-ink/60">
+          Submit review within
+          <div className="mt-1 flex gap-2">
+            <input className={`${fieldCls} tabular`} type="number" min="1" step="1" required value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Deadline amount" />
+            <select className={`${fieldCls} w-auto`} value={unit} onChange={(e) => setUnit(e.target.value)} aria-label="Deadline unit">
+              <option value="minutes">minutes</option>
+              <option value="hours">hours</option>
+              <option value="days">days</option>
+            </select>
+          </div>
+        </label>
+        <div className="flex gap-2">
+          <Button type="submit" variant="accent" disabled={busy}>Post project</Button>
+          <Button variant="subtle" onClick={onCancel}>Cancel</Button>
+        </div>
+      </div>
+    </form>
+  );
+}
+
 function ReviewRow({ review, now, demo, currency, act }) {
   const delivered = review.status === 'on_time' || review.status === 'late';
   return (
@@ -12,17 +63,17 @@ function ReviewRow({ review, now, demo, currency, act }) {
         <div className="font-medium">{review.pr_title || `PR #${review.pr_number}`}</div>
         <div className="mt-0.5 font-mono text-xs text-ink/50">
           {review.pr_url ? <a href={review.pr_url} target="_blank" rel="noreferrer" className="hover:underline">{review.repo}#{review.pr_number}</a> : `${review.repo}#${review.pr_number}`}
-          <span className="font-sans"> · opened {timeAgo(review.opened_at, now)}</span>
+          <span className="font-sans"> · posted {timeAgo(review.posted_at ?? review.opened_at, now)} · due {turnaroundLabel(Math.round(review.turnaround_ms / 60000))} after accept</span>
         </div>
       </td>
       <td className="px-4 py-3">
-        <div className="text-sm">{review.reviewer?.name ?? <span className="text-ink/40">Unassigned</span>}</div>
+        <div className="text-sm">{review.reviewer?.name ?? <span className="text-ink/40">{review.status === 'open' ? 'Not picked yet' : 'Unassigned'}</span>}</div>
         {review.junior && <div className="mt-0.5 text-xs text-ink/55">+ {review.junior.name} ({review.junior.share_pct}%)</div>}
       </td>
       <td className="px-4 py-3"><StatusPill review={review} now={now} /></td>
       <td className="px-4 py-3 text-right tabular">
-        {review.status === 'cancelled' || review.status === 'pending' ? (
-          <span className="text-ink/40">{review.status === 'pending' ? money(review.price_cents, currency) : 'n/a'}</span>
+        {review.status === 'cancelled' || review.status === 'pending' || review.status === 'open' ? (
+          <span className="text-ink/40">{review.status === 'cancelled' ? 'n/a' : money(review.price_cents, currency)}</span>
         ) : review.status === 'late' ? (
           <div>
             <span className="text-ink/40 line-through">{money(review.price_cents, currency)}</span>
@@ -37,11 +88,11 @@ function ReviewRow({ review, now, demo, currency, act }) {
       </td>
       {demo && (
         <td className="px-4 py-3">
-          {review.status === 'pending' && (
+          {(review.status === 'pending' || review.status === 'open') && (
             <div className="flex flex-wrap items-center justify-end gap-2">
-              <span className="text-xs text-ink/45">{review.paused ? 'Paused by reviewer' : 'In review'}</span>
+              <span className="text-xs text-ink/45">{review.status === 'open' ? 'On the board' : review.paused ? 'Paused by reviewer' : 'In review'}</span>
               {/* The client owns the PR, so it can close it. Reviewing happens on the reviewer's dashboard. */}
-              <Button variant="subtle" className="!px-2.5 !py-1.5 text-xs" onClick={() => act('/demo/close-pr', { reviewId: review.id })}>Close PR</Button>
+              <Button variant="subtle" className="!px-2.5 !py-1.5 text-xs" onClick={() => act('/demo/close-pr', { reviewId: review.id })}>{review.status === 'open' ? 'Withdraw' : 'Close PR'}</Button>
             </div>
           )}
         </td>
@@ -56,6 +107,7 @@ export default function ClientDashboard() {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState(null);
   const [clockNote, setClockNote] = useState(null);
+  const [posting, setPosting] = useState(false);
 
   const endMonth = async () => {
     setBusy(true);
@@ -78,8 +130,10 @@ export default function ClientDashboard() {
     try {
       await api(path, { method: 'POST', body });
       await reload();
+      return true;
     } catch (e) {
       setActionError(e.message);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -104,13 +158,12 @@ export default function ClientDashboard() {
                   ⏩ End billing month
                 </Button>
               )}
-              <Button variant="primary" disabled={busy} onClick={() => act('/demo/open-pr')}>+ Simulate new PR</Button>
+              <Button variant="primary" disabled={busy} onClick={() => setPosting(true)}>+ Post a project</Button>
             </div>
           )}
         >
           <div className="mt-3 flex flex-wrap gap-2 text-xs">
-            <span className="rounded-full bg-ink px-3 py-1 font-medium text-white">{money(client.price_per_pr_cents, cur)} / PR</span>
-            <span className="rounded-full bg-white px-3 py-1 font-medium shadow-sm ring-1 ring-ink/[0.07]">{turnaroundLabel(client.turnaround_minutes)} turnaround</span>
+            <span className="rounded-full bg-ink px-3 py-1 font-medium text-white">You set price &amp; deadline per project</span>
             {client.repos.map((r) => <span key={r} className="rounded-full bg-white px-3 py-1 font-mono shadow-sm ring-1 ring-ink/[0.07]">{r}</span>)}
             <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-medium ${stripeConfigured ? 'bg-green-50 text-lime-dark ring-1 ring-green-600/10' : 'bg-amber-50 text-amber-700 ring-1 ring-amber-600/15'}`}>
               <span className={`h-1.5 w-1.5 rounded-full ${stripeConfigured ? 'bg-green-500' : 'bg-amber-500'}`} />
@@ -120,6 +173,11 @@ export default function ClientDashboard() {
         </PageHeader>
 
         <ErrorBanner error={actionError || error} />
+        {posting && demoMode && (
+          <ProjectForm client={client} busy={busy}
+            onPost={async (body) => { if (await act('/demo/open-pr', body)) setPosting(false); }}
+            onCancel={() => setPosting(false)} />
+        )}
         {clockNote && (
           <div role="status" className="flex items-start justify-between gap-3 rounded-xl border border-brand/15 bg-brand-soft px-4 py-3 text-sm text-brand-dark">
             <span>{clockNote}</span>
@@ -128,7 +186,7 @@ export default function ClientDashboard() {
         )}
 
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-          <StatCard label="Reviews delivered" value={stats.delivered} hint={`${stats.pending} in progress${stats.overdue ? ` · ${stats.overdue} overdue` : ''}`} delay={0} />
+          <StatCard label="Reviews delivered" value={stats.delivered} hint={`${stats.open ? `${stats.open} waiting · ` : ''}${stats.pending} in progress${stats.overdue ? ` · ${stats.overdue} overdue` : ''}`} delay={0} />
           <StatCard label="On-time rate" value={stats.on_time_rate == null ? '–' : `${Math.round(stats.on_time_rate * 100)}%`} hint={`${stats.on_time} on time · ${stats.late} late`} tone="good" delay={0.05} />
           <StatCard label="Billed" value={money(stats.billed_cents, cur)} hint="via Billing Meter" delay={0.1} />
           <StatCard label="Credited back" value={money(stats.credited_cents + stats.pending_credit_cents, cur)} hint={stats.pending_credit_cents ? `${money(stats.pending_credit_cents, cur)} on next invoice` : 'via Credit Notes'} tone="bad" delay={0.15} />
@@ -143,7 +201,7 @@ export default function ClientDashboard() {
             <div className="px-5 py-14 text-center">
               <div className="text-lg font-semibold">No pull requests yet</div>
               <p className="mx-auto mt-2 max-w-md text-sm text-ink/60">
-                {demoMode ? 'Click “Simulate new PR” to start the turnaround clock, or open a PR in a connected GitHub repo.' : 'Open a PR in a connected GitHub repo to start the turnaround clock.'}
+                {demoMode ? 'Click “Post a project”, set your price and how fast the review must be submitted. A senior picks it up and the clock starts.' : 'Open a PR in a connected GitHub repo to post it.'}
               </p>
             </div>
           ) : (

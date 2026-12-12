@@ -178,6 +178,7 @@ test('full journey: lessons, mentored PRs, assessment, then paid client reviews 
     const overview = await s.api('/overview');
     assert.ok(overview.body.reviewers.some((r) => r.id === reviewerId && r.level === 'junior'));
     await s.github('pull_request', prOpened(500));
+    await s.accept(500);
     const review = s.db.prepare('SELECT id, reviewer_id FROM reviews WHERE pr_number = 500').get();
     const assigned = await s.api(`/reviews/${review.id}/junior`, {
       method: 'POST', body: { seniorId: review.reviewer_id, juniorId: reviewerId, sharePct: 25 },
