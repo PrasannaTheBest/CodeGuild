@@ -1,0 +1,47 @@
+# Render Blueprint: New → Blueprint → pick this repo. Render reads this file.
+services:
+  - type: web
+    name: codeguild
+    runtime: node
+    # "free" needs no card, but the app sleeps after 15 min idle and its data resets on restart.
+    # For a stable demo use "starter" and uncomment the disk below (keeps the SQLite database).
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    # disk:
+    #   name: codeguild-data
+    #   mountPath: /var/data
+    #   sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # With the disk enabled, change to /var/data/codeguild.db
+      - key: DATABASE_FILE
+        value: ./data/codeguild.db
+      - key: DEMO_MODE
+        value: "true"
+      - key: TURNAROUND_MINUTES
+        value: "2"
+      - key: CLIENT_NAME
+        value: Acme Labs
+      - key: PRICE_PER_PR_CENTS
+        value: "4000"
+      - key: GITHUB_REPOS
+        value: acme/api
+      - key: GITHUB_WEBHOOK_SECRET
+        generateValue: true
+      # Filled in from `npm run stripe:setup -- --webhook-url https://<your-app>.onrender.com`
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: STRIPE_PRICE_ID
+        sync: false
+      - key: STRIPE_CUSTOMER_ID
+        sync: false
+      - key: STRIPE_SUBSCRIPTION_ID
+        sync: false
+      - key: STRIPE_TEST_CLOCK_ID
+        sync: false
