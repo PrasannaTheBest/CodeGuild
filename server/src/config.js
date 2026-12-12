@@ -45,8 +45,21 @@ export function buildConfig(env = process.env) {
     pauseLabel: env.SLA_PAUSE_LABEL || 'sla-paused',
     deadlineCheckSeconds: int(env.DEADLINE_CHECK_SECONDS, 15),
 
+    // Public address of the site (for Stripe Checkout return links). Falls back to the request's host.
+    publicUrl: (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || '').replace(/\/$/, ''),
+
     github: {
       webhookSecret: env.GITHUB_WEBHOOK_SECRET || '',
+      // Optional: raises the GitHub API rate limit used to verify merged academy PRs.
+      token: env.GITHUB_TOKEN || '',
+    },
+
+    academy: {
+      courseFeeCents: int(env.ACADEMY_FEE_CENTS, 4900),
+      currency: (env.ACADEMY_CURRENCY || env.CURRENCY || 'usd').toLowerCase(),
+      requiredMerges: int(env.ACADEMY_REQUIRED_MERGES, 3),
+      mentorReviewFeeCents: int(env.ACADEMY_MENTOR_REVIEW_CENTS, 500),
+      mentorAssessmentFeeCents: int(env.ACADEMY_MENTOR_ASSESSMENT_CENTS, 1000),
     },
 
     stripe: {

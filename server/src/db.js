@@ -86,6 +86,70 @@ CREATE TABLE IF NOT EXISTS invoices (
   updated_at         INTEGER NOT NULL
 );
 
+-- ---------- Academy: learn on open source, get certified, then earn ----------
+CREATE TABLE IF NOT EXISTS students (
+  id                  INTEGER PRIMARY KEY,
+  name                TEXT    NOT NULL,
+  github_login        TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+  email               TEXT,
+  status              TEXT    NOT NULL DEFAULT 'pending_payment'
+                      CHECK (status IN ('pending_payment', 'enrolled', 'certified')),
+  fee_cents           INTEGER NOT NULL,
+  currency            TEXT    NOT NULL,
+  checkout_session_id TEXT    UNIQUE,
+  payment_ref         TEXT,                 -- Stripe payment intent, or 'demo' when paid without Stripe
+  paid_at             INTEGER,
+  mentor_id           INTEGER REFERENCES reviewers(id),
+  certified_at        INTEGER,
+  certified_by        INTEGER REFERENCES reviewers(id),
+  final_feedback      TEXT,
+  reviewer_id         INTEGER REFERENCES reviewers(id), -- junior reviewer account, created on certification
+  created_at          INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lesson_progress (
+  student_id   INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  lesson_id    TEXT    NOT NULL,
+  completed_at INTEGER NOT NULL,
+  PRIMARY KEY (student_id, lesson_id)
+);
+
+CREATE TABLE IF NOT EXISTS academy_tasks (
+  id         INTEGER PRIMARY KEY,
+  repo       TEXT    NOT NULL COLLATE NOCASE,
+  title      TEXT    NOT NULL,
+  url        TEXT    NOT NULL,
+  difficulty TEXT    NOT NULL CHECK (difficulty IN ('beginner', 'intermediate')),
+  added_by   INTEGER REFERENCES reviewers(id),
+  active     INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS contributions (
+  id           INTEGER PRIMARY KEY,
+  student_id   INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  task_id      INTEGER NOT NULL REFERENCES academy_tasks(id),
+  pr_url       TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+  status       TEXT    NOT NULL DEFAULT 'submitted'
+               CHECK (status IN ('submitted', 'changes_requested', 'approved', 'merged')),
+  mentor_id    INTEGER REFERENCES reviewers(id),
+  feedback     TEXT,
+  merge_source TEXT,                         -- 'github' (verified via API) or 'mentor'
+  submitted_at INTEGER NOT NULL,
+  reviewed_at  INTEGER,
+  merged_at    INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS mentor_earnings (
+  id              INTEGER PRIMARY KEY,
+  mentor_id       INTEGER NOT NULL REFERENCES reviewers(id),
+  student_id      INTEGER REFERENCES students(id) ON DELETE CASCADE,
+  contribution_id INTEGER REFERENCES contributions(id) ON DELETE CASCADE,
+  kind            TEXT    NOT NULL CHECK (kind IN ('pr_review', 'final_assessment')),
+  amount_cents    INTEGER NOT NULL,
+  created_at      INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS processed_events (
   source       TEXT NOT NULL,
   event_id     TEXT NOT NULL,
@@ -188,5 +252,13 @@ export function syncSeedClient(db, seed) {
 export function resetHistory(db) {
   tx(db, () => {
     db.exec('DELETE FROM reviews; DELETE FROM credit_notes; DELETE FROM invoices; DELETE FROM processed_events;');
+  });
+}
+
+/** Demo reset for the academy: removes students and their work, keeps tasks; certified juniors are deactivated. */
+export function resetAcademy(db) {
+  tx(db, () => {
+    db.exec(`UPDATE reviewers SET active = 0 WHERE id IN (SELECT reviewer_id FROM students WHERE reviewer_id IS NOT NULL);
+             DELETE FROM mentor_earnings; DELETE FROM contributions; DELETE FROM lesson_progress; DELETE FROM students;`);
   });
 }

@@ -7,14 +7,23 @@ import { createReviewService, ReviewError } from './reviews.js';
 import { createBilling } from './billing.js';
 import { handleGithubEvent, verifyGithubSignature } from './github.js';
 import { createApiRouter } from './routes/api.js';
+import { createAcademy } from './academy.js';
+import { createAcademyRouter } from './routes/academy.js';
 
 /**
  * Build the Express app. Dependencies are injected so tests can use an
  * in-memory database, a fake Stripe client and a controllable clock.
  */
-export function createApp({ db, stripe, config, now = Date.now, log = console, staticDir }) {
+export function createApp({ db, stripe, config, now = Date.now, log = console, staticDir, fetchImpl }) {
   const reviews = createReviewService({ db, now, config });
-  const billing = createBilling({ db, stripe, now, config, log });
+  const academy = createAcademy({ db, stripe, config, now, log, fetchImpl });
+  const billing = createBilling({
+    db, stripe, now, config, log,
+    eventHandlers: {
+      'checkout.session.completed': (session) => academy.applyCheckoutSession(session),
+      'checkout.session.async_payment_succeeded': (session) => academy.applyCheckoutSession(session),
+    },
+  });
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1); // behind Render/Railway/Fly load balancers
@@ -67,6 +76,7 @@ export function createApp({ db, stripe, config, now = Date.now, log = console, s
   });
 
   // ---- JSON API ----
+  app.use('/api/academy', createAcademyRouter({ academy, config }));
   app.use('/api', createApiRouter({ db, reviews, billing, config, stripe, now }));
 
   // ---- Frontend (built by Vite) ----
@@ -85,5 +95,5 @@ export function createApp({ db, stripe, config, now = Date.now, log = console, s
     res.status(500).json({ error: 'Internal error' });
   });
 
-  return { app, reviews, billing };
+  return { app, reviews, billing, academy };
 }

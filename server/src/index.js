@@ -1,6 +1,7 @@
 import { createStripe } from './stripeClient.js';
 import { buildConfig, loadEnvFile } from './config.js';
 import { openDb, seedIfEmpty, syncSeedClient } from './db.js';
+import { seedAcademyTasks } from './academy.js';
 import { createApp } from './app.js';
 import { timing } from './sla.js';
 
@@ -20,6 +21,7 @@ if (seedIfEmpty(db, config.seed, Date.now())) {
 } else {
   syncSeedClient(db, config.seed);
 }
+seedAcademyTasks(db, Date.now());
 
 // A placeholder key keeps webhook verification helpers available before setup.
 const stripe = createStripe(config.stripe.secretKey || 'sk_test_placeholder');

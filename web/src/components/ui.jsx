@@ -17,7 +17,7 @@ export function Logo({ dark = false }) {
 
 export function AppNav() {
   const link = ({ isActive }) =>
-    `whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-medium transition sm:px-4 ${isActive ? 'bg-white text-ink shadow-sm ring-1 ring-ink/[0.06]' : 'text-ink/55 hover:text-ink'}`;
+    `whitespace-nowrap rounded-full px-2 py-1.5 text-[13px] font-medium transition sm:px-4 ${isActive ? 'bg-white text-ink shadow-sm ring-1 ring-ink/[0.06]' : 'text-ink/55 hover:text-ink'}`;
   return (
     <header className="sticky top-0 z-20 border-b border-ink/[0.06] bg-white/80 backdrop-blur-md">
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
@@ -25,6 +25,7 @@ export function AppNav() {
         <nav className="flex items-center gap-0.5 rounded-full bg-ink/[0.05] p-1" aria-label="Main">
           <NavLink to="/app" end className={link}>Client</NavLink>
           <NavLink to="/app/reviewers" className={link}>Reviewers</NavLink>
+          <NavLink to="/academy" className={link}>Academy</NavLink>
           <NavLink to="/roadmap" className={link}>Add-ons</NavLink>
         </nav>
       </div>

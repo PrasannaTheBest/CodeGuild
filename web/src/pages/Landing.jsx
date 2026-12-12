@@ -119,7 +119,7 @@ export default function Landing() {
           <Logo />
           <nav className="flex items-center gap-1 text-sm" aria-label="Main">
             <a href="#how" className="hidden rounded-full px-3 py-1.5 text-ink/60 hover:text-ink sm:inline">How it works</a>
-            <Link to="/roadmap" className="hidden rounded-full px-3 py-1.5 text-ink/60 hover:text-ink sm:inline">Learn &amp; earn</Link>
+            <Link to="/academy" className="hidden rounded-full px-3 py-1.5 text-ink/60 hover:text-ink sm:inline">Academy</Link>
             <Link to="/app" className="ml-1 rounded-full bg-ink px-4 py-2 font-medium text-white shadow-sm hover:bg-ink-2">Open demo</Link>
           </nav>
         </header>
@@ -232,9 +232,10 @@ export default function Landing() {
             </motion.div>
           ))}
         </div>
-        <Link to="/roadmap" className="mt-8 inline-block font-semibold text-brand underline-offset-4 hover:underline">
-          See the platform add-ons →
-        </Link>
+        <div className="mt-8 flex flex-wrap gap-x-6 gap-y-2">
+          <Link to="/academy" className="font-semibold text-brand underline-offset-4 hover:underline">Open CodeGuild Academy →</Link>
+          <Link to="/roadmap" className="font-semibold text-ink/60 underline-offset-4 hover:underline">See all add-ons →</Link>
+        </div>
       </Section>
 
       {/* CTA */}

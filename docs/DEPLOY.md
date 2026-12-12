@@ -69,12 +69,28 @@ Click **Save, rebuild, and deploy**. Once it's live, the dashboard badge says **
 
 To run it again, simulate more PRs and click **End billing month** again (each click closes the next month).
 
+## Step 6. Test the Academy on the live site
+
+1. Open `https://<your-app>.onrender.com/academy`, fill in a name and GitHub username, and click **Pay $49.00 and enrol**.
+2. Stripe Checkout opens. Pay with card `4242 4242 4242 4242`, any future date, any CVC, and any billing address.
+3. You return to the student workspace, now unlocked. Stripe also sends `checkout.session.completed` to the site.
+   (The webhook endpoint must include the Checkout events: `npm run stripe:setup -- --webhook-url …` adds them.
+   If you created the endpoint before the Academy existed, run it again and update `STRIPE_WEBHOOK_SECRET`.)
+4. Complete the lessons, submit PR links, then use **Mentor desk** to review, verify merges and certify.
+5. In Stripe (test mode), **Payments** shows the $49 course payment.
+
 ## Reset the live demo
 
 To clear old PRs, invoices and credit notes from the dashboard (Stripe objects are kept):
 
 ```bash
 curl -X POST https://<your-app>.onrender.com/api/demo/reset
+```
+
+To clear academy students (the task board is kept):
+
+```bash
+curl -X POST https://<your-app>.onrender.com/api/academy/demo/reset
 ```
 
 For a completely fresh Stripe customer, run `npm run stripe:setup -- --new-customer --webhook-url https://<your-app>.onrender.com` and update the printed values on Render.

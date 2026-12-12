@@ -46,8 +46,9 @@ Costs are unpredictable, PRs wait for days, and late work is billed the same as 
 | **Subscriptions** | Each client has a subscription to a metered price ($40 per PR), billed monthly with automatic payment and retries |
 | **Billing Meters** | Each delivered review sends one meter event (`pr_reviewed`, value 1) with an idempotent identifier `repo#pr@<clock start>` |
 | **Credit Notes** | On `invoice.finalized`, one credit note with a line per late review ("Late review: acme/api#412 (1h 05m over)") |
+| Checkout | **Academy:** students pay the one-time course fee on a hosted Checkout page; `checkout.session.completed` unlocks the course |
 | Test Clocks | The **⏩ End billing month** button jumps to the end of the period, so the full cycle can be shown live in a minute |
-| Webhooks | `invoice.finalized`, `invoice.paid`, … are signature-verified and de-duplicated |
+| Webhooks | `invoice.finalized`, `invoice.paid`, `checkout.session.completed`, … are signature-verified and de-duplicated |
 
 ## Features
 
@@ -58,6 +59,7 @@ Costs are unpredictable, PRs wait for days, and late work is billed the same as 
 - **Client dashboard:** read-only view of each PR's live countdown, billing and credits. The client opens and closes PRs but can't submit or staff reviews.
 - **Reviewer dashboard:** the assigned senior submits the review, pauses the clock when blocked on the author, and sees earnings (late reviews earn nothing).
 - **Learn & earn add-on:** the assigned senior adds a certified junior helper and chooses their share (minimum 20%, maximum 50%); clients can't.
+- **CodeGuild Academy:** students pay once (Stripe Checkout), take six lessons, open real open-source pull requests reviewed by a senior mentor, have merges verified on GitHub, and pass a final assessment. Certification creates their junior reviewer account. Mentors are paid per review.
 - **Demo mode:** buttons that send exactly the events GitHub would, so you can demo without a real repo.
 
 ---
@@ -104,6 +106,21 @@ Open http://localhost:3000. Locally, Stripe webhooks need `stripe listen --forwa
 5. CodeGuild receives `invoice.finalized` and issues a **−$40 credit note** for the late PR, credited to the customer's balance.
 6. **Reviewers** page: the on-time reviewer earned $34 (after the 15% platform fee), the late reviewer $0.
 
+### Academy flow (2 minutes)
+
+1. Open **Academy** and enrol with a name and GitHub username. With Stripe configured you pay $49 on Stripe Checkout
+   (test card `4242 4242 4242 4242`); without it, demo mode enrols you for free.
+2. In the student workspace, open each lesson and mark it complete.
+3. On the task board, paste a pull request link for a task (for example `https://github.com/PrasannaTheBest/CodeGuild/pull/41`).
+4. Open **Mentor desk**: request changes on one PR (the student sees the feedback and resubmits), approve the others,
+   then **Check merge on GitHub** (or **Mark merged (demo)**).
+5. After 3 merged PRs the student appears under **Ready for final assessment**. Click **Pass and certify**.
+6. The student is now a junior reviewer: their senior can add them to a paid client review from the Reviewers page.
+
+<p align="center">
+<img src="docs/screenshots/academy.png" alt="CodeGuild Academy overview" width="900" />
+</p>
+
 ---
 
 ## Tech stack
@@ -111,9 +128,9 @@ Open http://localhost:3000. Locally, Stripe webhooks need `stripe listen --forwa
 | Layer | Choice |
 | --- | --- |
 | Backend | Node.js 22, Express, `node:sqlite` (no native build step) |
-| Payments | Stripe Node SDK: Billing Meters, Subscriptions, Credit Notes, Test Clocks |
+| Payments | Stripe Node SDK: Billing Meters, Subscriptions, Credit Notes, Checkout, Test Clocks |
 | Frontend | React 19, Vite, Tailwind CSS 4, Framer Motion |
-| Integrations | GitHub App webhooks (HMAC-verified) |
+| Integrations | GitHub App webhooks (HMAC-verified), GitHub REST API (academy merge checks) |
 | Deploy | Render Blueprint (`render.yaml`) or Docker |
 | CI | GitHub Actions: tests and build on every push |
 
@@ -131,17 +148,18 @@ codeguild/
 │   │   ├── reviews.js        # review lifecycle + payout split
 │   │   ├── billing.js        # meter events + automatic credit notes
 │   │   ├── github.js         # GitHub webhook verification + mapping
+│   │   ├── academy.js        # academy: enrolment, lessons, mentored PRs, certification
 │   │   ├── testClock.js      # Stripe test clock helpers
 │   │   ├── stripeClient.js   # Stripe SDK factory
-│   │   └── routes/api.js     # dashboard API + demo controls
+│   │   └── routes/           # api.js (dashboards + demo controls), academy.js
 │   ├── scripts/
 │   │   ├── setup-stripe.js   # creates meter, price, clock, customer, subscription, webhook
 │   │   ├── advance-clock.js  # CLI version of "End billing month"
 │   │   ├── e2e.js            # end-to-end check against a local Stripe mock
 │   │   └── dev.js            # API + Vite dev servers together
-│   └── test/                 # node:test suites (31 tests)
+│   └── test/                 # node:test suites (39 tests)
 ├── web/                      # React frontend (Vite)
-│   └── src/pages/            # Landing, ClientDashboard, ReviewerDashboard, Roadmap
+│   └── src/pages/            # Landing, dashboards, Academy (overview, students, mentor desk), Roadmap
 ├── docs/                     # deploy, local setup, architecture, GitHub App, screenshots
 ├── .github/workflows/ci.yml  # CI
 ├── render.yaml               # Render Blueprint
@@ -157,9 +175,10 @@ More detail: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**
 npm test
 ```
 
-31 tests: turnaround rules and pauses, cancellations, duplicate webhooks, signature checks, meter-event retries,
+39 tests: turnaround rules and pauses, cancellations, duplicate webhooks, signature checks, meter-event retries,
 credit-note rules (period matching, caps, open vs paid invoices, status races, idempotency), junior payout splits,
-and the demo and test-clock endpoints.
+the demo and test-clock endpoints, and the academy (Checkout enrolment and webhook, lessons, PR review and
+resubmission, GitHub merge verification, assessment, certified juniors joining client reviews).
 
 End-to-end check (real server and real Stripe SDK against a local mock of the Stripe API; about 70 seconds):
 
@@ -181,6 +200,10 @@ All settings live in [`.env.example`](.env.example). The main ones:
 | `CREDIT_SETTLEMENT` | `balance` | Paid invoices: credit the customer balance, or `refund` the card |
 | `PLATFORM_FEE_PCT` | `15` | Platform share of each on-time review |
 | `DEMO_MODE` | `true` | Show demo controls (refuses to start with a live key) |
+| `ACADEMY_FEE_CENTS` | `4900` | Academy course fee (paid once via Stripe Checkout) |
+| `ACADEMY_REQUIRED_MERGES` | `3` | Merged open-source PRs needed before the final assessment |
+| `ACADEMY_MENTOR_REVIEW_CENTS` / `_ASSESSMENT_CENTS` | `500` / `1000` | Mentor pay per PR review / final assessment |
+| `PUBLIC_URL` | Render's URL | Site address for Checkout return links |
 | `STRIPE_*` | | Filled in by `npm run stripe:setup` |
 
 ## Roadmap: platform add-ons
@@ -190,7 +213,7 @@ All settings live in [`.env.example`](.env.example). The main ones:
 | 1 | Senior + junior review teams with a payout split | ✅ In the demo |
 | 2 | Bug-fix tasks with a 30–40% held deposit | 🎨 Designed |
 | 3 | Disputes, neutral moderators and fault flags | 🎨 Designed |
-| 4 | Open-source academy: learn, get certified, then earn | 🎨 Designed |
+| 4 | Open-source academy: pay, learn, contribute, get certified, then earn | ✅ In the demo (`/academy`) |
 
 See them in the app at `/roadmap`, or in [docs/screenshots/add-ons.png](docs/screenshots/add-ons.png).
 

@@ -78,6 +78,28 @@ Failures are marked `failed` and retried by the background job every 15 seconds.
 **Payouts (ledger only).** On-time review: `price × (1 − platform fee)`, split senior/junior if a
 junior helper was added (minimum junior share 20%). Late review: nothing.
 
+## Academy (`server/src/academy.js`)
+
+```
+enrol ──► Stripe Checkout (one-time fee) ──► checkout.session.completed ──► enrolled
+                                     └─(student returns)─► confirm-payment retrieves the session
+enrolled ──► 6 lessons + task board
+student PR link ──► mentor review ──► changes requested ⇄ resubmitted
+                                 └─► approved ──► merged (GitHub API: merged + opened by the student)
+all lessons + N merged PRs ──► final assessment by a senior ──► certified
+certified ──► junior reviewer account ──► a senior can add them to a paid client review
+```
+
+- Payment: one Checkout Session per enrolment attempt, with `billing_address_collection: required` (needed for
+  international payments to accounts in India). The webhook and the return page both mark the student paid;
+  either is enough and the update is idempotent.
+- Merge check: `GET /repos/{owner}/{repo}/pulls/{n}` on the public GitHub API; the PR must be merged and opened by
+  the student's GitHub login. `GITHUB_TOKEN` (optional) raises the rate limit. Manual "mark merged" exists only
+  in demo mode.
+- Mentors: any active senior. Each PR review and each final assessment records a mentor earning.
+- Certification reuses the existing junior role, so junior payout rules (20–50% share, nothing on late reviews,
+  only the senior's review stops the clock) apply unchanged.
+
 ## Data model (SQLite, `server/src/db.js`)
 
 | Table | Purpose |
@@ -87,6 +109,11 @@ junior helper was added (minimum junior share 20%). Late review: nothing.
 | `reviewers` | GitHub login, level (senior / junior) |
 | `reviews` | one row per PR: clock, status, meter outbox, credit note link, junior split |
 | `credit_notes`, `invoices` | mirror of Stripe objects for the dashboard |
+| `students` | academy enrolment: GitHub login, payment (Checkout session), mentor, certification |
+| `lesson_progress` | completed lessons per student |
+| `academy_tasks` | task board of open-source issues |
+| `contributions` | student pull requests: mentor review, feedback, merge (verified on GitHub or by a mentor in demo mode) |
+| `mentor_earnings` | mentor pay per PR review and final assessment |
 | `processed_events` | de-duplication of GitHub deliveries and Stripe events |
 
 ## Security

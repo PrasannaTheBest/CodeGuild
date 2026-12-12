@@ -39,7 +39,7 @@ export default function Roadmap() {
           </h1>
           <p className="mt-4 text-lg text-ink/70">
             The core product bills code review per pull request and credits late reviews automatically. These add-ons
-            build on it. Add-on 1 works in the demo today; the rest are designs.
+            build on it. Add-ons 1 and 4 work in the demo today; the others are designs.
           </p>
         </div>
 
@@ -78,9 +78,9 @@ export default function Roadmap() {
             </div>
           </AddOn>
 
-          <AddOn index={4} title="Open-source academy" status="Designed" tone="soon"
-            body="Newcomers learn Git, PRs and code review on real open-source projects with a mentor. Certification needs PRs merged by independent maintainers plus a timed practical exam. Certified learners unlock the junior role.">
-            {[['Modules completed', 8, 10], ['Open-source PRs merged', 2, 3], ['Practical exam', 0, 1]].map(([l, v, max]) => (
+          <AddOn index={4} title="Open-source academy" status="Live in demo" tone="live"
+            body="Newcomers pay once through Stripe Checkout, learn Git, PRs and code review, and open real open-source pull requests reviewed by a senior mentor. Merges are verified on GitHub. After a final assessment, they become junior reviewers.">
+            {[['Lessons completed', 6, 6], ['Open-source PRs merged', 2, 3], ['Final assessment', 0, 1]].map(([l, v, max]) => (
               <div key={l} className="mb-3 last:mb-0">
                 <div className="flex justify-between text-xs"><span className="font-medium">{l}</span><span className="tabular text-ink/55">{v}/{max}</span></div>
                 <div className="mt-1 h-2 overflow-hidden rounded-full bg-white">
@@ -88,7 +88,7 @@ export default function Roadmap() {
                 </div>
               </div>
             ))}
-            <p className="mt-3 text-xs text-ink/55">No job guarantees: certification makes you eligible for paid client work.</p>
+            <Link to="/academy" className="mt-4 inline-block text-sm font-semibold text-brand underline-offset-4 hover:underline">Open the Academy →</Link>
           </AddOn>
         </div>
       </main>

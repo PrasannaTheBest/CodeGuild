@@ -1,5 +1,6 @@
 import Stripe from 'stripe';
 import { openDb, seedIfEmpty } from '../src/db.js';
+import { seedAcademyTasks } from '../src/academy.js';
 import { buildConfig } from '../src/config.js';
 import { createApp } from '../src/app.js';
 import { signGithubPayload } from '../src/github.js';
@@ -13,7 +14,8 @@ const realStripe = new Stripe('sk_test_offline');
 
 /** Fake Stripe client: records calls, never touches the network. */
 export function fakeStripe({ failMeterTimes = 0, invoiceStatuses = [], rejectOpenOnce = false } = {}) {
-  const calls = { meterEvents: [], creditNotes: [] };
+  const calls = { meterEvents: [], creditNotes: [], checkoutSessions: [] };
+  const sessions = new Map();
   let failures = failMeterTimes;
   let cn = 0;
   return {
@@ -29,6 +31,28 @@ export function fakeStripe({ failMeterTimes = 0, invoiceStatuses = [], rejectOpe
           calls.meterEvents.push(params);
           return { object: 'billing.meter_event', ...params };
         },
+      },
+    },
+    checkout: {
+      sessions: {
+        create: async (params) => {
+          const id = `cs_test_${calls.checkoutSessions.length + 1}`;
+          calls.checkoutSessions.push(params);
+          const session = { id, object: 'checkout.session', url: `https://checkout.stripe.test/${id}`, payment_status: 'unpaid',
+            status: 'open', metadata: params.metadata, payment_intent: null };
+          sessions.set(id, session);
+          return session;
+        },
+        retrieve: async (id) => {
+          const s = sessions.get(id);
+          if (!s) throw new Error('No such checkout session');
+          return s;
+        },
+      },
+      /** Test helper: mark a session as paid, as if the student completed Checkout. */
+      pay(id) {
+        Object.assign(sessions.get(id), { payment_status: 'paid', status: 'complete', payment_intent: `pi_for_${id}` });
+        return sessions.get(id);
       },
     },
     creditNotes: {
@@ -72,7 +96,7 @@ export function fakeClock(start = Date.UTC(2026, 11, 1, 9, 0, 0)) {
 
 export const MIN = 60_000;
 
-export function setup({ turnaroundMinutes = 60, stripeOpts, env = {} } = {}) {
+export function setup({ turnaroundMinutes = 60, stripeOpts, env = {}, fetchImpl } = {}) {
   const config = buildConfig({
     GITHUB_WEBHOOK_SECRET: GITHUB_SECRET,
     STRIPE_SECRET_KEY: 'sk_test_offline',
@@ -90,9 +114,10 @@ export function setup({ turnaroundMinutes = 60, stripeOpts, env = {} } = {}) {
   const db = openDb(':memory:');
   const now = fakeClock();
   seedIfEmpty(db, config.seed, now());
+  seedAcademyTasks(db, now());
   const stripe = fakeStripe(stripeOpts);
   const silent = { info() {}, warn() {}, error() {} };
-  const { app, billing, reviews } = createApp({ db, stripe, config, now, log: silent, staticDir: '/nonexistent' });
+  const { app, billing, reviews, academy } = createApp({ db, stripe, config, now, log: silent, staticDir: '/nonexistent', fetchImpl });
   const server = app.listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
   let delivery = 0;
@@ -133,7 +158,7 @@ export function setup({ turnaroundMinutes = 60, stripeOpts, env = {} } = {}) {
   }
 
   const close = () => new Promise((r) => server.close(r));
-  return { db, now, stripe, config, billing, reviews, github, stripeEvent, api, close };
+  return { db, now, stripe, config, billing, reviews, academy, github, stripeEvent, api, close };
 }
 
 // ---- GitHub payload builders ----

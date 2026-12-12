@@ -20,7 +20,7 @@ function invoiceSubscriptionId(invoice) {
  * are retried by flushMeterEvents(). Each event carries a stable identifier, so
  * Stripe drops duplicates if a send is retried after a timeout.
  */
-export function createBilling({ db, stripe, now = Date.now, config, log = console }) {
+export function createBilling({ db, stripe, now = Date.now, config, log = console, eventHandlers = {} }) {
   const { meterEventName, priceId, testClockId, creditSettlement } = config.stripe;
   let flushing = null;
 
@@ -223,6 +223,8 @@ export function createBilling({ db, stripe, now = Date.now, config, log = consol
         break;
       }
       default:
+        // Other features (e.g. the academy's Checkout payments) register their own handlers.
+        if (eventHandlers[event.type]) result = await eventHandlers[event.type](obj);
         break;
     }
     // Only mark processed after success, so a failure makes Stripe retry.

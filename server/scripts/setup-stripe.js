@@ -35,7 +35,11 @@ if (urlIdx > -1 && !/^https:\/\/[^\s/]+/.test(publicUrl)) {
   console.error('\n✖ --webhook-url needs your public https URL, e.g. --webhook-url https://codeguild.onrender.com\n');
   process.exit(1);
 }
-const WEBHOOK_EVENTS = ['invoice.finalized', 'invoice.paid', 'invoice.payment_failed', 'invoice.voided', 'invoice.updated'];
+const WEBHOOK_EVENTS = [
+  'invoice.finalized', 'invoice.paid', 'invoice.payment_failed', 'invoice.voided', 'invoice.updated',
+  // Academy enrolment payments (Stripe Checkout)
+  'checkout.session.completed', 'checkout.session.async_payment_succeeded',
+];
 const LOOKUP_KEY = 'codeguild_pr_review';
 
 function fail(message) {
