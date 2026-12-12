@@ -115,16 +115,25 @@ export function createReviewService({ db, now = Date.now, config }) {
             reviewer_id = ?, meter_status = 'pending', meter_identifier = ?
         WHERE id = ? AND status = 'pending'`).run(
         status, lateByMs, submittedAt, state ?? null, settled.paused_ms, reviewer.id,
-        `${repo.toLowerCase()}#${prNumber}`, review.id,
+        meterIdentifier(review), review.id,
       );
       return { review: q.byId.get(review.id) };
     });
   }
 
-  /** Add a junior helper and the junior's share of the reviewer payout (senior keeps the rest). */
-  function assignJunior({ reviewId, juniorId, sharePct }) {
+  /**
+   * The assigned senior adds a junior helper and chooses the junior's share of the
+   * reviewer payout (the senior keeps the rest). Clients and other reviewers can't:
+   * the senior stays accountable for the review and decides how to split the work.
+   * Calling it again while the review is pending changes the junior or the share.
+   */
+  function assignJunior({ reviewId, seniorId, juniorId, sharePct }) {
     const review = q.byId.get(reviewId);
     if (!review) throw new ReviewError('Review not found', 404);
+    const senior = Number.isInteger(seniorId) ? q.reviewerById.get(seniorId) : undefined;
+    if (!senior || senior.level !== 'senior' || !senior.active || senior.id !== review.reviewer_id) {
+      throw new ReviewError('Only the senior reviewer assigned to this PR can add a junior helper', 403);
+    }
     if (review.status !== 'pending') throw new ReviewError('Juniors can only join reviews that are still pending');
     const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(review.client_id);
     if (!client.allow_juniors) throw new ReviewError('This client has not opted in to junior helpers');
@@ -139,6 +148,21 @@ export function createReviewService({ db, now = Date.now, config }) {
   }
 
   return { open, pause, resume, cancel, submit, assignJunior, get: (id) => q.byId.get(id) };
+}
+
+/**
+ * Stripe meter event identifier for one delivered review, e.g. "acme/api#412@mfx3k2a9".
+ *
+ * Stripe rejects a repeated identifier for about 24 hours. "repo#pr" alone repeats
+ * whenever PR numbers are reused (a demo reset, or the same repo on a second
+ * deployment against one Stripe account), so the clock start time is appended:
+ * each review gets its own identifier, while retries of the same send still reuse
+ * it and stay de-duplicated. Stripe allows at most 100 characters; the unique end
+ * is kept if a long repo name has to be shortened.
+ */
+export function meterIdentifier(review) {
+  const id = `${review.repo.toLowerCase()}#${review.pr_number}@${Number(review.opened_at).toString(36)}`;
+  return id.length <= 100 ? id : id.slice(-100);
 }
 
 /** Reviewer payout for one review, in cents. Late or unbilled reviews earn nothing. */

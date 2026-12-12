@@ -53,12 +53,12 @@ Rules (`server/src/sla.js`):
 ## Billing
 
 **Usage, via Billing Meters.** When a review is classified, the same SQLite transaction sets
-`meter_status = 'pending'` and `meter_identifier = repo#pr`. `flushMeterEvents()` sends:
+`meter_status = 'pending'` and `meter_identifier = repo#pr@<clock start, base 36>`. `flushMeterEvents()` sends:
 
 ```js
 stripe.billing.meterEvents.create({
   event_name: 'pr_reviewed',
-  identifier: 'acme/api#412',          // Stripe drops duplicates
+  identifier: 'acme/api#412@mfx3k2a9', // Stripe drops duplicates; unique per review
   timestamp,                           // test-clock time when a test clock is used
   payload: { stripe_customer_id, value: '1' },
 });

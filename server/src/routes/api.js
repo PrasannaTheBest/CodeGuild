@@ -118,6 +118,7 @@ export function createApiRouter({ db, reviews, billing, config, stripe, now = Da
     res.json({
       reviewer,
       platform_fee_pct: config.platformFeePct,
+      min_junior_share_pct: config.minJuniorSharePct,
       stats: {
         queue: list.filter((r) => r.status === 'pending').length,
         delivered: delivered.length,
@@ -132,9 +133,12 @@ export function createApiRouter({ db, reviews, billing, config, stripe, now = Da
     });
   });
 
+  // Called from the senior's reviewer dashboard. Without login (see README), the
+  // senior is identified by seniorId; the service checks it is the assigned senior.
   router.post('/reviews/:id/junior', express.json(), (req, res) => {
     const review = reviews.assignJunior({
       reviewId: Number(req.params.id),
+      seniorId: Number(req.body?.seniorId),
       juniorId: Number(req.body?.juniorId),
       sharePct: req.body?.sharePct ?? config.minJuniorSharePct,
     });
@@ -171,11 +175,24 @@ export function createApiRouter({ db, reviews, billing, config, stripe, now = Da
       res.json(result);
     });
 
-    demo.post('/submit-review', asyncRoute(async (req, res) => {
-      const review = reviews.get(Number(req.body?.reviewId));
+    /**
+     * Reviews are submitted (and paused) by the assigned senior from their own
+     * reviewer dashboard, never from the client's. The demo identifies the reviewer
+     * by reviewerId; real reviews arrive from GitHub and don't go through here.
+     */
+    const reviewForAssignedSenior = (body) => {
+      const review = reviews.get(Number(body?.reviewId));
       if (!review) throw new ReviewError('Review not found', 404);
-      const login = req.body?.reviewerLogin
-        || db.prepare('SELECT github_login FROM reviewers WHERE id = ?').get(review.reviewer_id)?.github_login;
+      const reviewer = db.prepare('SELECT * FROM reviewers WHERE id = ? AND active = 1').get(Number(body?.reviewerId));
+      if (!reviewer || reviewer.level !== 'senior' || reviewer.id !== review.reviewer_id) {
+        throw new ReviewError('Only the senior reviewer assigned to this PR can do this, from their reviewer dashboard', 403);
+      }
+      return { review, reviewer };
+    };
+
+    demo.post('/submit-review', asyncRoute(async (req, res) => {
+      const { review, reviewer } = reviewForAssignedSenior(req.body);
+      const login = reviewer.github_login;
       const result = handleGithubEvent('pull_request_review', {
         action: 'submitted',
         repository: { full_name: review.repo },
@@ -187,8 +204,7 @@ export function createApiRouter({ db, reviews, billing, config, stripe, now = Da
     }));
 
     demo.post('/toggle-pause', (req, res) => {
-      const review = reviews.get(Number(req.body?.reviewId));
-      if (!review) throw new ReviewError('Review not found', 404);
+      const { review } = reviewForAssignedSenior(req.body);
       const result = handleGithubEvent('pull_request', {
         action: review.paused_since ? 'unlabeled' : 'labeled',
         label: { name: config.pauseLabel },
