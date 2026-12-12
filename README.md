@@ -10,7 +10,7 @@ Built on **Stripe Subscriptions, Billing Meters and Credit Notes**.
 ![Node 22](https://img.shields.io/badge/node-22.13%2B-339933?logo=node.js&logoColor=white)
 ![Stripe](https://img.shields.io/badge/Stripe-Billing-635BFF?logo=stripe&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
-![Tests](https://img.shields.io/badge/tests-30%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-31%20passing-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 <img src="docs/screenshots/landing.png" alt="CodeGuild landing page" width="900" />
@@ -55,8 +55,9 @@ Costs are unpredictable, PRs wait for days, and late work is billed the same as 
 - **Fair turnaround clock:** the `sla-paused` label pauses it while blocked on the author; draft PRs wait; closed PRs are never billed.
 - **Automatic credits:** late reviews are billed, then credited on the same invoice period, capped so a credit never exceeds what was billed.
 - **Reliable billing:** a meter-event outbox with retries, Stripe idempotency keys, de-duplication of webhook deliveries.
-- **Dashboards:** live countdowns for clients, earnings for reviewers (late reviews earn nothing).
-- **Learn & earn add-on:** seniors add a certified junior helper, with a guaranteed minimum payout share.
+- **Client dashboard:** read-only view of each PR's live countdown, billing and credits. The client opens and closes PRs but can't submit or staff reviews.
+- **Reviewer dashboard:** the assigned senior submits the review, pauses the clock when blocked on the author, and sees earnings (late reviews earn nothing).
+- **Learn & earn add-on:** the assigned senior adds a certified junior helper and chooses their share (minimum 20%, maximum 50%); clients can't.
 - **Demo mode:** buttons that send exactly the events GitHub would, so you can demo without a real repo.
 
 ---
@@ -96,9 +97,9 @@ Open http://localhost:3000. Locally, Stripe webhooks need `stripe listen --forwa
 
 ## Demo flow (3 minutes)
 
-1. **Simulate new PR** twice. A senior is assigned and a live countdown starts (`TURNAROUND_MINUTES=2` for demos).
-2. **Submit review** on the first one: it's **on time**, and a meter event goes to Stripe.
-3. Let the second go **overdue**, then submit it: it's **late**.
+1. **Simulate new PR** twice on the client dashboard. A senior is assigned to each and a live countdown starts (`TURNAROUND_MINUTES=2` for demos).
+2. Open **Reviewers**, sign in as the first PR's senior, and click **Submit review**: it's **on time**, and a meter event goes to Stripe.
+3. Let the second go **overdue**, then submit it from its senior's dashboard: it's **late**.
 4. Click **⏩ End billing month**. Stripe invoices 2 × $40 = $80 and charges the test card.
 5. CodeGuild receives `invoice.finalized` and issues a **−$40 credit note** for the late PR, credited to the customer's balance.
 6. **Reviewers** page: the on-time reviewer earned $34 (after the 15% platform fee), the late reviewer $0.
@@ -138,7 +139,7 @@ codeguild/
 │   │   ├── advance-clock.js  # CLI version of "End billing month"
 │   │   ├── e2e.js            # end-to-end check against a local Stripe mock
 │   │   └── dev.js            # API + Vite dev servers together
-│   └── test/                 # node:test suites (30 tests)
+│   └── test/                 # node:test suites (31 tests)
 ├── web/                      # React frontend (Vite)
 │   └── src/pages/            # Landing, ClientDashboard, ReviewerDashboard, Roadmap
 ├── docs/                     # deploy, local setup, architecture, GitHub App, screenshots
@@ -156,7 +157,7 @@ More detail: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**
 npm test
 ```
 
-30 tests: turnaround rules and pauses, cancellations, duplicate webhooks, signature checks, meter-event retries,
+31 tests: turnaround rules and pauses, cancellations, duplicate webhooks, signature checks, meter-event retries,
 credit-note rules (period matching, caps, open vs paid invoices, status races, idempotency), junior payout splits,
 and the demo and test-clock endpoints.
 

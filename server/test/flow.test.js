@@ -138,31 +138,46 @@ test('meter events that fail are queued and retried without double counting', as
   assert.equal(s.stripe.calls.meterEvents.length, 1);
 });
 
-test('junior helper: opt-in, minimum share, and payout split on the reviewer page', async (t) => {
+test('junior helper: only the assigned senior adds one and picks the share', async (t) => {
   const s = setup({ turnaroundMinutes: 60 });
   t.after(s.close);
   const { body } = await s.github('pull_request', prOpened(12));
   const id = body.review.id;
-  const tooLow = await s.api(`/reviews/${id}/junior`, { method: 'POST', body: { juniorId: 3, sharePct: 5 } });
-  assert.equal(tooLow.status, 400);
-  const notJunior = await s.api(`/reviews/${id}/junior`, { method: 'POST', body: { juniorId: 2, sharePct: 30 } });
-  assert.equal(notJunior.status, 400);
-  const ok = await s.api(`/reviews/${id}/junior`, { method: 'POST', body: { juniorId: 3, sharePct: 30 } });
-  assert.equal(ok.status, 200);
+  const senior = body.review.reviewer_id; // least-loaded senior: Priya (1)
+  assert.equal(senior, 1);
+  const add = (extra) => s.api(`/reviews/${id}/junior`, { method: 'POST', body: { juniorId: 3, sharePct: 30, ...extra } });
+
+  // The client (no reviewer identity), another senior, and the junior themselves are refused.
+  for (const who of [{}, { seniorId: 2 }, { seniorId: 3 }]) {
+    const res = await add(who);
+    assert.equal(res.status, 403, JSON.stringify(who));
+    assert.match(res.body.error, /assigned to this PR/);
+  }
+  assert.equal((await add({ seniorId: senior, sharePct: 5 })).status, 400, 'below the minimum share');
+  assert.equal((await add({ seniorId: senior, juniorId: 2 })).status, 400, 'not a junior');
+
+  assert.equal((await add({ seniorId: senior, sharePct: 40 })).status, 200);
+  const changed = await add({ seniorId: senior, sharePct: 30 });
+  assert.equal(changed.status, 200, 'the senior can change the share while the review is pending');
+  assert.equal(changed.body.review.junior_share_pct, 30);
 
   s.now.advance(10 * MIN);
   await s.github('pull_request_review', reviewSubmitted(12, 'priya-dev'));
+  assert.equal((await add({ seniorId: senior })).status, 400, 'no changes after the review is in');
   const junior = await s.api('/reviewers/3');
   assert.equal(junior.body.stats.earned_cents, 1020); // 30% of $34 (after 15% fee)
-  const senior = await s.api('/reviewers/1');
-  assert.equal(senior.body.stats.earned_cents, 2380);
+  const seniorView = await s.api('/reviewers/1');
+  assert.equal(seniorView.body.stats.earned_cents, 2380);
+  assert.equal(seniorView.body.min_junior_share_pct, 20);
 });
 
 test('clients who have not opted in cannot get junior helpers', async (t) => {
   const s = setup({ env: { ALLOW_JUNIORS: 'false' } });
   t.after(s.close);
   const { body } = await s.github('pull_request', prOpened(13));
-  const res = await s.api(`/reviews/${body.review.id}/junior`, { method: 'POST', body: { juniorId: 3, sharePct: 30 } });
+  const res = await s.api(`/reviews/${body.review.id}/junior`, {
+    method: 'POST', body: { seniorId: body.review.reviewer_id, juniorId: 3, sharePct: 30 },
+  });
   assert.equal(res.status, 400);
   assert.match(res.body.error, /opted in/);
 });
@@ -174,11 +189,11 @@ test('demo endpoints drive the same flow and the overview adds up', async (t) =>
   const b = await s.api('/demo/open-pr', { method: 'POST', body: {} });
   assert.equal(a.status, 200);
   s.now.advance(1 * MIN);
-  await s.api('/demo/submit-review', { method: 'POST', body: { reviewId: a.body.review.id } });
+  await s.api('/demo/submit-review', { method: 'POST', body: { reviewId: a.body.review.id, reviewerId: a.body.review.reviewer_id } });
   s.now.advance(5 * MIN);
   const ov1 = await s.api('/overview');
   assert.equal(ov1.body.stats.overdue, 1);
-  await s.api('/demo/submit-review', { method: 'POST', body: { reviewId: b.body.review.id } });
+  await s.api('/demo/submit-review', { method: 'POST', body: { reviewId: b.body.review.id, reviewerId: b.body.review.reviewer_id } });
 
   const ov = await s.api('/overview');
   assert.equal(ov.body.stats.delivered, 2);
@@ -219,17 +234,46 @@ test('a PR number reused after a demo reset gets a new meter identifier', async 
   t.after(s.close);
 
   const first = await s.api('/demo/open-pr', { method: 'POST', body: {} });
-  await s.api('/demo/submit-review', { method: 'POST', body: { reviewId: first.body.review.id } });
+  await s.api('/demo/submit-review', { method: 'POST', body: { reviewId: first.body.review.id, reviewerId: first.body.review.reviewer_id } });
   await s.api('/demo/reset', { method: 'POST' });
 
   s.now.advance(1 * MIN);
   const again = await s.api('/demo/open-pr', { method: 'POST', body: {} });
   assert.equal(again.body.review.pr_number, first.body.review.pr_number, 'numbering restarts after reset');
-  await s.api('/demo/submit-review', { method: 'POST', body: { reviewId: again.body.review.id } });
+  await s.api('/demo/submit-review', { method: 'POST', body: { reviewId: again.body.review.id, reviewerId: again.body.review.reviewer_id } });
 
   const ids = s.stripe.calls.meterEvents.map((e) => e.identifier);
   assert.equal(ids.length, 2);
   assert.notEqual(ids[0], ids[1]);
   for (const id of ids) assert.ok(id.startsWith(`acme/api#${first.body.review.pr_number}@`), id);
   assert.equal(s.reviews.get(again.body.review.id).meter_status, 'sent');
+});
+
+test('demo: only the assigned senior can submit or pause a review; the client can still close the PR', async (t) => {
+  const s = setup({ turnaroundMinutes: 60 });
+  t.after(s.close);
+  const { body } = await s.api('/demo/open-pr', { method: 'POST', body: {} });
+  const reviewId = body.review.id;
+  const assigned = body.review.reviewer_id;
+  const other = assigned === 1 ? 2 : 1;
+
+  for (const path of ['/demo/submit-review', '/demo/toggle-pause']) {
+    for (const reviewerId of [undefined, other, 3]) {
+      const res = await s.api(path, { method: 'POST', body: { reviewId, reviewerId } });
+      assert.equal(res.status, 403, `${path} as ${reviewerId}`);
+    }
+  }
+  assert.equal(s.reviews.get(reviewId).status, 'pending', 'nothing changed');
+
+  const paused = await s.api('/demo/toggle-pause', { method: 'POST', body: { reviewId, reviewerId: assigned } });
+  assert.equal(paused.status, 200);
+  assert.ok(s.reviews.get(reviewId).paused_since);
+  await s.api('/demo/toggle-pause', { method: 'POST', body: { reviewId, reviewerId: assigned } });
+  const done = await s.api('/demo/submit-review', { method: 'POST', body: { reviewId, reviewerId: assigned } });
+  assert.equal(done.status, 200);
+  assert.equal(done.body.review.status, 'on_time');
+
+  const second = await s.api('/demo/open-pr', { method: 'POST', body: {} });
+  const closed = await s.api('/demo/close-pr', { method: 'POST', body: { reviewId: second.body.review.id } });
+  assert.equal(closed.body.review.status, 'cancelled');
 });

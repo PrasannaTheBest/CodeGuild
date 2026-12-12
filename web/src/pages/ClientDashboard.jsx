@@ -1,47 +1,13 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AppNav, Button, Card, ErrorBanner, Loading, StatCard, StatusPill } from '../components/ui.jsx';
+import { AppNav, Button, Card, ErrorBanner, Loading, PageHeader, StatCard, StatusPill } from '../components/ui.jsx';
 import { api, money, timeAgo, turnaroundLabel, usePolling, useNow } from '../lib.js';
 
-function JuniorPicker({ review, juniors, onDone }) {
-  const [open, setOpen] = useState(false);
-  const [juniorId, setJuniorId] = useState(juniors[0]?.id ?? '');
-  const [share, setShare] = useState(30);
-  const [error, setError] = useState(null);
-  if (!juniors.length) return null;
-  if (!open) return <Button variant="subtle" onClick={() => setOpen(true)}>+ Junior</Button>;
-  const save = async () => {
-    try {
-      await api(`/reviews/${review.id}/junior`, { method: 'POST', body: { juniorId: Number(juniorId), sharePct: Number(share) } });
-      setOpen(false);
-      onDone();
-    } catch (e) {
-      setError(e.message);
-    }
-  };
-  return (
-    <div className="flex flex-wrap items-center gap-2 rounded-xl bg-paper p-2 text-xs">
-      <label className="sr-only" htmlFor={`jr-${review.id}`}>Junior</label>
-      <select id={`jr-${review.id}`} value={juniorId} onChange={(e) => setJuniorId(e.target.value)} className="rounded-lg border border-ink/15 bg-white px-2 py-1">
-        {juniors.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
-      </select>
-      <label className="flex items-center gap-1">
-        share
-        <input type="number" min={20} max={50} value={share} onChange={(e) => setShare(e.target.value)}
-          className="w-14 rounded-lg border border-ink/15 bg-white px-2 py-1 tabular" />%
-      </label>
-      <Button variant="primary" className="!px-2.5 !py-1 text-xs" onClick={save}>Add</Button>
-      <Button variant="subtle" className="!px-2 !py-1 text-xs" onClick={() => setOpen(false)}>Cancel</Button>
-      {error && <span className="w-full text-coral-dark">{error}</span>}
-    </div>
-  );
-}
-
-function ReviewRow({ review, now, demo, juniors, allowJuniors, currency, act, reload }) {
+function ReviewRow({ review, now, demo, currency, act }) {
   const delivered = review.status === 'on_time' || review.status === 'late';
   return (
-    <motion.tr layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="border-t border-ink/5 align-top">
+    <motion.tr layout initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="border-t border-ink/[0.05] align-top">
       <td className="px-4 py-3 sm:px-5">
         <div className="font-medium">{review.pr_title || `PR #${review.pr_number}`}</div>
         <div className="mt-0.5 font-mono text-xs text-ink/50">
@@ -72,11 +38,10 @@ function ReviewRow({ review, now, demo, juniors, allowJuniors, currency, act, re
       {demo && (
         <td className="px-4 py-3">
           {review.status === 'pending' && (
-            <div className="flex flex-wrap justify-end gap-1">
-              <Button variant="lime" className="!px-3 !py-1.5 text-xs" onClick={() => act('/demo/submit-review', { reviewId: review.id })}>Submit review</Button>
-              <Button variant="ghost" className="!px-3 !py-1.5 text-xs" onClick={() => act('/demo/toggle-pause', { reviewId: review.id })}>{review.paused ? 'Resume' : 'Pause'}</Button>
-              <Button variant="subtle" className="!px-2 !py-1.5 text-xs" onClick={() => act('/demo/close-pr', { reviewId: review.id })}>Close PR</Button>
-              {allowJuniors && !review.junior && <JuniorPicker review={review} juniors={juniors} onDone={reload} />}
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <span className="text-xs text-ink/45">{review.paused ? 'Paused by reviewer' : 'In review'}</span>
+              {/* The client owns the PR, so it can close it. Reviewing happens on the reviewer's dashboard. */}
+              <Button variant="subtle" className="!px-2.5 !py-1.5 text-xs" onClick={() => act('/demo/close-pr', { reviewId: review.id })}>Close PR</Button>
             </div>
           )}
         </td>
@@ -122,28 +87,17 @@ export default function ClientDashboard() {
 
   if (!data) return (<><AppNav /><div className="mx-auto max-w-7xl px-4 py-8 sm:px-6"><ErrorBanner error={error} />{!error && <Loading />}</div></>);
 
-  const { client, stats, reviews, creditNotes, invoices, reviewers, demoMode, stripeConfigured, testClock } = data;
+  const { client, stats, reviews, creditNotes, invoices, demoMode, stripeConfigured, testClock } = data;
   const cur = client.currency;
-  const juniors = reviewers.filter((r) => r.level === 'junior');
 
   return (
     <>
       <AppNav />
       <main className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6">
-        <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
-          <div>
-            <div className="text-sm text-ink/55">Client dashboard</div>
-            <h1 className="mt-1 text-3xl font-semibold tracking-tight">{client.name}</h1>
-            <div className="mt-3 flex flex-wrap gap-2 text-xs">
-              <span className="rounded-full bg-ink px-3 py-1 font-semibold text-white">{money(client.price_per_pr_cents, cur)} / PR</span>
-              <span className="rounded-full border border-ink/15 bg-white px-3 py-1 font-semibold">{turnaroundLabel(client.turnaround_minutes)} turnaround</span>
-              {client.repos.map((r) => <span key={r} className="rounded-full border border-ink/15 bg-white px-3 py-1 font-mono">{r}</span>)}
-              <span className={`rounded-full px-3 py-1 font-semibold ${stripeConfigured ? 'bg-lime/40 text-lime-dark' : 'bg-amber-100 text-amber-800'}`}>
-                {stripeConfigured ? 'Stripe connected (test mode)' : 'Stripe not configured: usage is queued'}
-              </span>
-            </div>
-          </div>
-          {demoMode && (
+        <PageHeader
+          eyebrow="Client dashboard"
+          title={client.name}
+          actions={demoMode && (
             <div className="flex flex-wrap items-center gap-2">
               {testClock && (
                 <Button variant="ghost" disabled={busy} onClick={endMonth} title="Advance the Stripe test clock to the end of the billing period">
@@ -153,11 +107,21 @@ export default function ClientDashboard() {
               <Button variant="primary" disabled={busy} onClick={() => act('/demo/open-pr')}>+ Simulate new PR</Button>
             </div>
           )}
-        </div>
+        >
+          <div className="mt-3 flex flex-wrap gap-2 text-xs">
+            <span className="rounded-full bg-ink px-3 py-1 font-medium text-white">{money(client.price_per_pr_cents, cur)} / PR</span>
+            <span className="rounded-full bg-white px-3 py-1 font-medium shadow-sm ring-1 ring-ink/[0.07]">{turnaroundLabel(client.turnaround_minutes)} turnaround</span>
+            {client.repos.map((r) => <span key={r} className="rounded-full bg-white px-3 py-1 font-mono shadow-sm ring-1 ring-ink/[0.07]">{r}</span>)}
+            <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-medium ${stripeConfigured ? 'bg-green-50 text-lime-dark ring-1 ring-green-600/10' : 'bg-amber-50 text-amber-700 ring-1 ring-amber-600/15'}`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${stripeConfigured ? 'bg-green-500' : 'bg-amber-500'}`} />
+              {stripeConfigured ? 'Stripe connected (test mode)' : 'Stripe not configured: usage is queued'}
+            </span>
+          </div>
+        </PageHeader>
 
         <ErrorBanner error={actionError || error} />
         {clockNote && (
-          <div role="status" className="flex items-start justify-between gap-3 rounded-xl border border-lime-dark/30 bg-lime/20 px-4 py-3 text-sm">
+          <div role="status" className="flex items-start justify-between gap-3 rounded-xl border border-brand/15 bg-brand-soft px-4 py-3 text-sm text-brand-dark">
             <span>{clockNote}</span>
             <button type="button" className="text-ink/50 hover:text-ink" onClick={() => setClockNote(null)} aria-label="Dismiss">✕</button>
           </div>
@@ -173,7 +137,7 @@ export default function ClientDashboard() {
 
         <Card
           title="Pull requests"
-          action={demoMode && <span className="hidden text-xs text-ink/50 sm:inline">Demo controls send the same events GitHub would</span>}
+          action={<span className="hidden text-xs text-ink/50 sm:inline">Your assigned reviewer submits each review from their own dashboard</span>}
         >
           {reviews.length === 0 ? (
             <div className="px-5 py-14 text-center">
@@ -197,8 +161,7 @@ export default function ClientDashboard() {
                 <tbody>
                   <AnimatePresence initial={false}>
                     {reviews.map((r) => (
-                      <ReviewRow key={r.id} review={r} now={now} demo={demoMode} juniors={juniors}
-                        allowJuniors={client.allow_juniors} currency={cur} act={act} reload={reload} />
+                      <ReviewRow key={r.id} review={r} now={now} demo={demoMode} currency={cur} act={act} />
                     ))}
                   </AnimatePresence>
                 </tbody>
@@ -253,7 +216,7 @@ export default function ClientDashboard() {
         </div>
 
         <p className="text-center text-xs text-ink/45">
-          Reviewer earnings are on the <Link to="/app/reviewers" className="underline">Reviewers</Link> page. Late reviews earn nothing, so incentives match the guarantee.
+          Reviews are submitted, paused and staffed with junior helpers by the senior reviewer on the <Link to="/app/reviewers" className="underline">Reviewers</Link> page. Late reviews earn nothing, so incentives match the guarantee.
         </p>
       </main>
     </>

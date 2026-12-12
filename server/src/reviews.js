@@ -121,10 +121,19 @@ export function createReviewService({ db, now = Date.now, config }) {
     });
   }
 
-  /** Add a junior helper and the junior's share of the reviewer payout (senior keeps the rest). */
-  function assignJunior({ reviewId, juniorId, sharePct }) {
+  /**
+   * The assigned senior adds a junior helper and chooses the junior's share of the
+   * reviewer payout (the senior keeps the rest). Clients and other reviewers can't:
+   * the senior stays accountable for the review and decides how to split the work.
+   * Calling it again while the review is pending changes the junior or the share.
+   */
+  function assignJunior({ reviewId, seniorId, juniorId, sharePct }) {
     const review = q.byId.get(reviewId);
     if (!review) throw new ReviewError('Review not found', 404);
+    const senior = Number.isInteger(seniorId) ? q.reviewerById.get(seniorId) : undefined;
+    if (!senior || senior.level !== 'senior' || !senior.active || senior.id !== review.reviewer_id) {
+      throw new ReviewError('Only the senior reviewer assigned to this PR can add a junior helper', 403);
+    }
     if (review.status !== 'pending') throw new ReviewError('Juniors can only join reviews that are still pending');
     const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(review.client_id);
     if (!client.allow_juniors) throw new ReviewError('This client has not opted in to junior helpers');
