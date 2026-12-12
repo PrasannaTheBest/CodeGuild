@@ -29,7 +29,7 @@ services:
       - key: PRICE_PER_PR_CENTS
         value: "4000"
       - key: GITHUB_REPOS
-        value: acme/api
+        value: acme/app
       - key: GITHUB_WEBHOOK_SECRET
         generateValue: true
       # Filled in from `npm run stripe:setup -- --webhook-url https://<your-app>.onrender.com`

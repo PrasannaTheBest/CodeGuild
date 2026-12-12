@@ -18,7 +18,7 @@ test('on-time review: clock starts, stops, and one meter event is sent', async (
   assert.equal(s.stripe.calls.meterEvents.length, 1);
   const ev = s.stripe.calls.meterEvents[0];
   assert.equal(ev.event_name, 'pr_reviewed');
-  assert.equal(ev.identifier, 'acme/api#1');
+  assert.equal(ev.identifier, `acme/api#1@${opened.body.review.opened_at.toString(36)}`);
   assert.deepEqual(ev.payload, { stripe_customer_id: 'cus_test_acme', value: '1' });
   assert.equal(s.reviews.get(reviewed.body.review.id).meter_status, 'sent');
 });
@@ -210,4 +210,26 @@ test('demo reset clears history; the test-clock endpoint advances to period end'
   assert.equal((await s.api('/overview')).body.reviews.length, 1);
   await s.api('/demo/reset', { method: 'POST' });
   assert.equal((await s.api('/overview')).body.reviews.length, 0);
+});
+
+test('a PR number reused after a demo reset gets a new meter identifier', async (t) => {
+  // Stripe rejects a repeated identifier for ~24h, so "repo#pr" alone breaks the
+  // demo after a reset (numbering starts again at #101).
+  const s = setup({ turnaroundMinutes: 2 });
+  t.after(s.close);
+
+  const first = await s.api('/demo/open-pr', { method: 'POST', body: {} });
+  await s.api('/demo/submit-review', { method: 'POST', body: { reviewId: first.body.review.id } });
+  await s.api('/demo/reset', { method: 'POST' });
+
+  s.now.advance(1 * MIN);
+  const again = await s.api('/demo/open-pr', { method: 'POST', body: {} });
+  assert.equal(again.body.review.pr_number, first.body.review.pr_number, 'numbering restarts after reset');
+  await s.api('/demo/submit-review', { method: 'POST', body: { reviewId: again.body.review.id } });
+
+  const ids = s.stripe.calls.meterEvents.map((e) => e.identifier);
+  assert.equal(ids.length, 2);
+  assert.notEqual(ids[0], ids[1]);
+  for (const id of ids) assert.ok(id.startsWith(`acme/api#${first.body.review.pr_number}@`), id);
+  assert.equal(s.reviews.get(again.body.review.id).meter_status, 'sent');
 });

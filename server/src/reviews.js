@@ -115,7 +115,7 @@ export function createReviewService({ db, now = Date.now, config }) {
             reviewer_id = ?, meter_status = 'pending', meter_identifier = ?
         WHERE id = ? AND status = 'pending'`).run(
         status, lateByMs, submittedAt, state ?? null, settled.paused_ms, reviewer.id,
-        `${repo.toLowerCase()}#${prNumber}`, review.id,
+        meterIdentifier(review), review.id,
       );
       return { review: q.byId.get(review.id) };
     });
@@ -139,6 +139,21 @@ export function createReviewService({ db, now = Date.now, config }) {
   }
 
   return { open, pause, resume, cancel, submit, assignJunior, get: (id) => q.byId.get(id) };
+}
+
+/**
+ * Stripe meter event identifier for one delivered review, e.g. "acme/api#412@mfx3k2a9".
+ *
+ * Stripe rejects a repeated identifier for about 24 hours. "repo#pr" alone repeats
+ * whenever PR numbers are reused (a demo reset, or the same repo on a second
+ * deployment against one Stripe account), so the clock start time is appended:
+ * each review gets its own identifier, while retries of the same send still reuse
+ * it and stay de-duplicated. Stripe allows at most 100 characters; the unique end
+ * is kept if a long repo name has to be shortened.
+ */
+export function meterIdentifier(review) {
+  const id = `${review.repo.toLowerCase()}#${review.pr_number}@${Number(review.opened_at).toString(36)}`;
+  return id.length <= 100 ? id : id.slice(-100);
 }
 
 /** Reviewer payout for one review, in cents. Late or unbilled reviews earn nothing. */

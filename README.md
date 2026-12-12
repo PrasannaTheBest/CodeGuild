@@ -10,7 +10,7 @@ Built on **Stripe Subscriptions, Billing Meters and Credit Notes**.
 ![Node 22](https://img.shields.io/badge/node-22.13%2B-339933?logo=node.js&logoColor=white)
 ![Stripe](https://img.shields.io/badge/Stripe-Billing-635BFF?logo=stripe&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
-![Tests](https://img.shields.io/badge/tests-29%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-30%20passing-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 <img src="docs/screenshots/landing.png" alt="CodeGuild landing page" width="900" />
@@ -44,7 +44,7 @@ Costs are unpredictable, PRs wait for days, and late work is billed the same as 
 | Stripe product | What CodeGuild does with it |
 | --- | --- |
 | **Subscriptions** | Each client has a subscription to a metered price ($40 per PR), billed monthly with automatic payment and retries |
-| **Billing Meters** | Each delivered review sends one meter event (`pr_reviewed`, value 1) with an idempotent identifier `repo#pr` |
+| **Billing Meters** | Each delivered review sends one meter event (`pr_reviewed`, value 1) with an idempotent identifier `repo#pr@<clock start>` |
 | **Credit Notes** | On `invoice.finalized`, one credit note with a line per late review ("Late review: acme/api#412 (1h 05m over)") |
 | Test Clocks | The **⏩ End billing month** button jumps to the end of the period, so the full cycle can be shown live in a minute |
 | Webhooks | `invoice.finalized`, `invoice.paid`, … are signature-verified and de-duplicated |
@@ -138,7 +138,7 @@ codeguild/
 │   │   ├── advance-clock.js  # CLI version of "End billing month"
 │   │   ├── e2e.js            # end-to-end check against a local Stripe mock
 │   │   └── dev.js            # API + Vite dev servers together
-│   └── test/                 # node:test suites (29 tests)
+│   └── test/                 # node:test suites (30 tests)
 ├── web/                      # React frontend (Vite)
 │   └── src/pages/            # Landing, ClientDashboard, ReviewerDashboard, Roadmap
 ├── docs/                     # deploy, local setup, architecture, GitHub App, screenshots
@@ -156,7 +156,7 @@ More detail: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**
 npm test
 ```
 
-29 tests: turnaround rules and pauses, cancellations, duplicate webhooks, signature checks, meter-event retries,
+30 tests: turnaround rules and pauses, cancellations, duplicate webhooks, signature checks, meter-event retries,
 credit-note rules (period matching, caps, open vs paid invoices, status races, idempotency), junior payout splits,
 and the demo and test-clock endpoints.
 

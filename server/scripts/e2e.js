@@ -136,7 +136,7 @@ async function main() {
   check('meter event payload', meterCalls[0]?.params['payload[stripe_customer_id]'] === CUSTOMER
     && meterCalls[0]?.params['payload[value]'] === '1' && meterCalls[0]?.params.event_name === 'pr_reviewed',
   JSON.stringify(meterCalls[0]?.params));
-  check('meter identifiers are per PR', meterCalls.map((m) => m.params.identifier).join(',') === 'acme/api#1,acme/api#2');
+  check('meter identifiers are per PR', meterCalls.map((m) => m.params.identifier).join(',').replace(/@[0-9a-z]+/g, '') === 'acme/api#1,acme/api#2');
 
   console.log('\n5) Stripe: invoice.finalized for the billing period');
   const periodEnd = Math.floor(Date.now() / 1000) + 60;
