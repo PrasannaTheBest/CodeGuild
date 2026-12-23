@@ -1,6 +1,10 @@
-<div align="center">
+![CodeGuild: Code review billed per pull request, with automatic credits](docs/banner.svg)
 
-# CodeGuild
+[Study guide](docs/GUIDE.md) · [Study guide as PDF](docs/GUIDE.pdf)
+
+<!-- end header -->
+
+<div align="center">
 
 **Code review, billed per pull request. Late reviews are credited back automatically.**
 
